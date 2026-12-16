@@ -47,10 +47,18 @@ export function useMerchantPortal() {
 
   useEffect(() => {
     if (!user) {
+      setMerchant(null);
+      setShops([]);
+      setSelectedShopId('');
+      setProducts([]);
+      setOrders([]);
+      setCategoryRequests([]);
+      setSubscriptions([]);
       setLoading(false);
       return;
     }
 
+    setLoading(true);
     let gotMerchant = false;
     let gotShops = false;
     const checkDone = () => {
@@ -97,7 +105,8 @@ export function useMerchantPortal() {
       query(collection(db, 'products'), where('ownerId', '==', user.uid)),
       (snap) => {
         setProducts(snap.docs.map((d) => d.data() as Product));
-      }
+      },
+      () => setProducts([])
     );
 
     const unsubOrders = onSnapshot(
@@ -107,7 +116,8 @@ export function useMerchantPortal() {
           .map((d) => d.data() as Order)
           .sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
         setOrders(list);
-      }
+      },
+      () => setOrders([])
     );
 
     const unsubCatReq = onSnapshot(
@@ -166,8 +176,8 @@ export function useMerchantPortal() {
   }, [categories, merchant?.merchantId, activeShop?.merchantId]);
 
   const isSubscriptionExpired = useMemo(
-    () => isShopSubscriptionExpired(activeShop),
-    [activeShop]
+    () => isShopSubscriptionExpired(activeShop || merchant),
+    [activeShop, merchant]
   );
 
   const trialDaysRemaining = useMemo(() => {

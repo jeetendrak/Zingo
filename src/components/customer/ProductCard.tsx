@@ -10,9 +10,10 @@ import type { Product, Shop } from '../../types';
 interface ProductCardProps {
   product: Product;
   shop?: Shop;
+  onFindAlternatives?: (product: Product) => void;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product, shop }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({ product, shop, onFindAlternatives }) => {
   const { cart, addToCart, updateQuantity, markProductViewed } = useCart();
   const cartItem = cart.items.find((i) => i.productId === product.productId);
   const qtyInCart = cartItem?.quantity || 0;
@@ -114,15 +115,25 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, shop }) => {
         </div>
 
         {outOfStock || shopClosed ? (
-          <span className="text-[11px] font-semibold text-neutral-400 whitespace-nowrap">
-            {shopClosed ? 'Store closed' : 'Sold out'}
-          </span>
+          onFindAlternatives ? (
+            <button
+              type="button"
+              onClick={() => onFindAlternatives(product)}
+              className="min-h-[34px] rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+            >
+              Other Shops
+            </button>
+          ) : (
+            <span className="text-[11px] font-semibold text-neutral-400 whitespace-nowrap">
+              {shopClosed ? 'Store closed' : 'Sold out'}
+            </span>
+          )
         ) : qtyInCart > 0 ? (
           <div className="inline-flex h-9 items-center rounded-xl bg-[#16A34A] text-white shadow-xs">
             <button
               type="button"
               aria-label={`Decrease quantity of ${product.name}`}
-              onClick={() => updateQuantity(product.productId, qtyInCart - 1)}
+              onClick={() => updateQuantity(product.productId, qtyInCart - 1, shop?.shopId)}
               className="flex h-9 w-8 items-center justify-center rounded-l-xl hover:bg-[#15803D]"
             >
               <Minus className="h-3.5 w-3.5" />

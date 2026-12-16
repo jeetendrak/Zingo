@@ -36,6 +36,7 @@ import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { ProductImage } from '../../components/common/ProductImage';
 import { EmptyState } from '../../components/common/StateViews';
+import { AdminProductFormModal } from '../../components/admin/AdminProductFormModal';
 import type {
   Category,
   CategoryVisibility,
@@ -1196,111 +1197,377 @@ export const AdminCategoriesPage: React.FC<{
 
 export const AdminProductsInventoryPage: React.FC<{
   products: Product[];
+  shops?: Shop[];
+  categories?: Category[];
   mode: 'products' | 'inventory';
-}> = ({ products, mode }) => {
+}> = ({ products, shops = [], categories = [], mode }) => {
   const { showToast } = useToast();
   const [searchTerm, setSearchTerm] = useState('');
+  const [shopFilter, setShopFilter] = useState('all');
+  const [catFilter, setCatFilter] = useState('all');
   const [lowOnly, setLowOnly] = useState(mode === 'inventory');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
+
+  const shopMap = new Map(shops.map((s) => [s.shopId, s]));
 
   const filtered = products.filter((p) => {
     const packStr = formatProductPack(p).toLowerCase();
+    const shopName = (shopMap.get(p.shopId)?.name || '').toLowerCase();
+    const catName = (p.categoryName || '').toLowerCase();
+    const q = searchTerm.trim().toLowerCase();
     const matches =
-      !searchTerm ||
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      packStr.includes(searchTerm.toLowerCase());
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      packStr.includes(q) ||
+      shopName.includes(q) ||
+      catName.includes(q);
+    const matchesShop = shopFilter === 'all' || p.shopId === shopFilter;
+    const matchesCat = catFilter === 'all' || p.categoryId === catFilter;
     const matchesLow = !lowOnly || isLowStockQuantity(p.stockQuantity);
-    return matches && matchesLow;
+    return matches && matchesShop && matchesCat && matchesLow;
   });
 
-  const adjustStock = async (p: Product, delta: number) => {
-    const next = Math.max(0, p.stockQuantity + delta);
-    await updateDoc(doc(db, 'products', p.productId), {
-      stockQuantity: next,
-      updatedAt: serverTimestamp(),
-    });
-    if (isLowStockQuantity(next) && (p.stockQuantity >= LOW_STOCK_THRESHOLD || next === 0)) {
-      await triggerLowStockRefillAlert({ product: p, nextStock: next });
-      showToast('info', 'Refill alert sent', `${p.name} dropped to ${next} qty (< ${LOW_STOCK_THRESHOLD}). Notification & email queued.`);
-    } else {
-      if (!isLowStockQuantity(next) && isLowStockQuantity(p.stockQuantity)) {
-        await resolveLowStockRefillAlerts(p.productId, next);
+  const setExactStock = async (p: Product, targetQty: number) => {
+    const next = Math.max(0, Math.floor(Number.isFinite(targetQty) ? targetQty : p.stockQuantity));
+    if (next === p.stockQuantity) return;
+
+    try {
+      await updateDoc(doc(db, 'products', p.productId), {
+        stockQuantity: next,
+        updatedAt: serverTimestamp(),
+      });
+      setStockDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[p.productId];
+        return copy;
+      });
+      await logAdminAudit({
+        action: 'ADMIN_UPDATE_STOCK',
+        targetCollection: 'products',
+        targetId: p.productId,
+        details: `Set inventory stock for ${p.name} from ${p.stockQuantity} to ${next}.`,
+      });
+
+      if (isLowStockQuantity(next) && (p.stockQuantity >= LOW_STOCK_THRESHOLD || next === 0)) {
+        await triggerLowStockRefillAlert({
+          product: p,
+          nextStock: next,
+          shop: shopMap.get(p.shopId) || null,
+        });
+        showToast(
+          'info',
+          'Refill alert sent',
+          `${p.name} dropped to ${next} qty (< ${LOW_STOCK_THRESHOLD}). Notification & email queued.`
+        );
+      } else {
+        if (!isLowStockQuantity(next) && isLowStockQuantity(p.stockQuantity)) {
+          await resolveLowStockRefillAlerts(p.productId, next);
+        }
+        showToast('success', 'Inventory updated', `${p.name}: ${next} qty on hand`);
       }
-      showToast('success', 'Stock adjusted', `${p.name}: ${next} left`);
+    } catch (err) {
+      setStockDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[p.productId];
+        return copy;
+      });
+      showToast('error', 'Stock update failed', err instanceof Error ? err.message : 'Unable to update stock.');
+    }
+  };
+
+  const handleToggleAvailability = async (p: Product) => {
+    try {
+      await updateDoc(doc(db, 'products', p.productId), {
+        isAvailable: !p.isAvailable,
+        updatedAt: serverTimestamp(),
+      });
+      await logAdminAudit({
+        action: 'ADMIN_TOGGLE_PRODUCT',
+        targetCollection: 'products',
+        targetId: p.productId,
+        details: `Set ${p.name} availability=${!p.isAvailable}.`,
+      });
+      showToast('success', 'Product updated', `${p.name} marked ${!p.isAvailable ? 'Active' : 'Disabled'}.`);
+    } catch (err) {
+      showToast('error', 'Update failed', err instanceof Error ? err.message : 'Unable to update availability.');
+    }
+  };
+
+  const handleDeleteProduct = async () => {
+    if (!deleteTarget) return;
+    try {
+      await deleteDoc(doc(db, 'products', deleteTarget.productId));
+      await logAdminAudit({
+        action: 'ADMIN_DELETE_PRODUCT',
+        targetCollection: 'products',
+        targetId: deleteTarget.productId,
+        details: `Admin deleted product ${deleteTarget.name} (${deleteTarget.shopId}).`,
+      });
+      showToast('info', 'Product deleted', `${deleteTarget.name} removed.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      showToast('error', 'Delete failed', err instanceof Error ? err.message : 'Unable to delete product.');
     }
   };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold text-[#172019]">
-          {mode === 'inventory' ? 'Platform Inventory Control' : 'All Products Catalogue'}
-        </h1>
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-xs font-semibold">
-            <input
-              type="checkbox"
-              checked={lowOnly}
-              onChange={(e) => setLowOnly(e.target.checked)}
-              className="h-4 w-4 accent-[#16A34A]"
-            />
-            Low Stock (&lt; 10)
-          </label>
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#172019]">
+            {mode === 'inventory' ? 'Platform Inventory Control' : 'All Products Catalogue'}
+          </h1>
+          <p className="text-xs text-neutral-500">
+            {filtered.length} of {products.length} SKUs shown · Admin can add, edit, restock, or disable any item.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setEditingProduct(null);
+            setModalOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
+        >
+          <Plus className="h-4 w-4" />
+          Add Product
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
           <input
             type="search"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search SKUs..."
-            className="rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs"
+            placeholder="Search SKUs, store, category, or unit..."
+            className="w-full rounded-xl border border-black/10 bg-white py-2 pl-9 pr-3.5 text-xs"
           />
         </div>
+
+        {shops.length > 0 && (
+          <select
+            value={shopFilter}
+            onChange={(e) => setShopFilter(e.target.value)}
+            className="rounded-xl border border-black/10 bg-white px-3 py-2 text-xs font-medium text-[#172019]"
+          >
+            <option value="all">All Stores ({shops.length})</option>
+            {shops.map((s) => (
+              <option key={s.shopId} value={s.shopId}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {categories.length > 0 && (
+          <select
+            value={catFilter}
+            onChange={(e) => setCatFilter(e.target.value)}
+            className="rounded-xl border border-black/10 bg-white px-3 py-2 text-xs font-medium text-[#172019]"
+          >
+            <option value="all">All Categories</option>
+            {categories.map((c) => (
+              <option key={c.categoryId} value={c.categoryId}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <label className="flex items-center gap-2 rounded-xl border border-black/10 bg-white px-3 py-2 text-xs font-semibold">
+          <input
+            type="checkbox"
+            checked={lowOnly}
+            onChange={(e) => setLowOnly(e.target.checked)}
+            className="h-4 w-4 accent-[#16A34A]"
+          />
+          Low Stock (&lt; 10)
+        </label>
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title="No products match" description="Adjust search or low-stock filter." />
+        <EmptyState
+          title="No products match"
+          description="Adjust filters or add a new product to a store."
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProduct(null);
+                setModalOpen(true);
+              }}
+              className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white"
+            >
+              Add Product
+            </button>
+          }
+        />
       ) : (
         <div className="divide-y divide-black/6 overflow-hidden rounded-2xl border border-black/8 bg-white">
-          {filtered.map((p) => (
-            <div key={p.productId} className="flex flex-wrap items-center justify-between gap-4 p-4 text-xs">
-              <div className="flex items-center gap-3 min-w-0">
-                <ProductImage src={p.imageUrl} alt={p.name} className="h-12 w-12 shrink-0 rounded-xl" />
-                <div className="min-w-0">
-                  <p className="truncate font-display text-sm font-bold text-[#172019]">{p.name}</p>
-                  <p className="text-neutral-500">
-                    {formatProductPack(p)} · {p.categoryName} · {formatCurrency(p.sellingPrice)}
-                  </p>
+          {filtered.map((p) => {
+            const store = shopMap.get(p.shopId);
+            const draftValue = stockDrafts[p.productId] ?? String(p.stockQuantity);
+            const isLow = isLowStockQuantity(p.stockQuantity);
+
+            return (
+              <div key={p.productId} className="flex flex-wrap items-center justify-between gap-4 p-4 text-xs">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <ProductImage src={p.imageUrl} alt={p.name} className="h-12 w-12 shrink-0 rounded-xl" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate font-display text-sm font-bold text-[#172019]">{p.name}</p>
+                      {isLow && (
+                        <span className="rounded bg-red-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-700">
+                          Low Stock
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-neutral-500">
+                      {formatProductPack(p)} · {p.categoryName || 'General'} ·{' '}
+                      <strong className="text-[#172019]">{formatCurrency(p.sellingPrice)}</strong>
+                      {p.mrp > p.sellingPrice && (
+                        <span className="ml-1 line-through text-neutral-400">{formatCurrency(p.mrp)}</span>
+                      )}
+                      {store && <span className="ml-1.5 text-neutral-500">· {store.name}</span>}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-1 rounded-xl border border-black/10 bg-[#F8F9F5] p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = Math.max(0, p.stockQuantity - 1);
+                        setStockDrafts((prev) => ({ ...prev, [p.productId]: String(next) }));
+                        setExactStock(p, next);
+                      }}
+                      aria-label={`Decrease stock for ${p.name}`}
+                      className="rounded p-1 hover:bg-white"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <input
+                      type="number"
+                      min="0"
+                      aria-label={`Inventory stock for ${p.name}`}
+                      value={draftValue}
+                      onChange={(e) =>
+                        setStockDrafts((prev) => ({ ...prev, [p.productId]: e.target.value }))
+                      }
+                      onBlur={() => {
+                        const parsed = parseInt(draftValue, 10);
+                        if (!Number.isNaN(parsed) && parsed !== p.stockQuantity) {
+                          setExactStock(p, parsed);
+                        } else {
+                          setStockDrafts((prev) => ({ ...prev, [p.productId]: String(p.stockQuantity) }));
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className={`w-14 rounded bg-white px-1.5 py-0.5 text-center font-mono text-xs font-bold border border-black/10 ${
+                        isLow ? 'text-red-600' : 'text-[#172019]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = p.stockQuantity + 1;
+                        setStockDrafts((prev) => ({ ...prev, [p.productId]: String(next) }));
+                        setExactStock(p, next);
+                      }}
+                      aria-label={`Increase stock for ${p.name}`}
+                      className="rounded p-1 hover:bg-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {isLow && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = p.stockQuantity + 25;
+                        setStockDrafts((prev) => ({ ...prev, [p.productId]: String(next) }));
+                        setExactStock(p, next);
+                      }}
+                      className="rounded-lg bg-[#16A34A]/10 px-2.5 py-1.5 font-bold text-[#16A34A] hover:bg-[#16A34A]/20"
+                    >
+                      +25 Refill
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleAvailability(p)}
+                    className={`rounded-lg px-3 py-1.5 font-bold ${
+                      p.isAvailable ? 'bg-[#16A34A]/10 text-[#16A34A]' : 'bg-red-50 text-red-600'
+                    }`}
+                  >
+                    {p.isAvailable ? 'Active' : 'Disabled'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProduct(p);
+                      setModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-black/12 bg-white px-3 py-1.5 font-semibold text-[#172019] hover:bg-neutral-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(p)}
+                    aria-label={`Delete ${p.name}`}
+                    className="rounded-lg p-1.5 text-neutral-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
-                <div className="flex items-center gap-1 rounded-xl border border-black/10 bg-[#F8F9F5] p-1">
-                  <button type="button" onClick={() => adjustStock(p, -1)} className="rounded p-1 hover:bg-white">
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <span className={`min-w-[46px] text-center font-mono font-bold ${isLowStockQuantity(p.stockQuantity) ? 'text-red-600' : ''}`}>
-                    {p.stockQuantity} qty
-                  </span>
-                  <button type="button" onClick={() => adjustStock(p, 1)} className="rounded p-1 hover:bg-white">
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateDoc(doc(db, 'products', p.productId), {
-                      isAvailable: !p.isAvailable,
-                      updatedAt: serverTimestamp(),
-                    })
-                  }
-                  className={`rounded-lg px-3 py-1.5 font-bold ${
-                    p.isAvailable ? 'bg-[#16A34A]/10 text-[#16A34A]' : 'bg-red-50 text-red-600'
-                  }`}
-                >
-                  {p.isAvailable ? 'Active' : 'Disabled'}
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
+
+      <AdminProductFormModal
+        open={modalOpen}
+        existing={editingProduct}
+        shops={shops}
+        categories={categories}
+        defaultShopId={shopFilter !== 'all' ? shopFilter : shops[0]?.shopId || ''}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingProduct(null);
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete product?"
+        description={
+          deleteTarget
+            ? `Permanently delete "${deleteTarget.name}" from ${shopMap.get(deleteTarget.shopId)?.name || deleteTarget.shopId}?`
+            : ''
+        }
+        confirmLabel="Delete Product"
+        tone="danger"
+        onConfirm={handleDeleteProduct}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 };

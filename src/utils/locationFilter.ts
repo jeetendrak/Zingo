@@ -26,9 +26,12 @@ export function toTimestampMillis(ts: unknown): number {
 }
 
 export function isShopSubscriptionExpired(
-  shop: Pick<Shop, 'subscriptionStatus' | 'trialEndAt'>,
+  shop?: Pick<Shop, 'subscriptionStatus' | 'trialEndAt'> | null,
   nowMs: number = Date.now()
 ): boolean {
+  if (!shop) {
+    return false;
+  }
   if (shop.subscriptionStatus === 'expired' || shop.subscriptionStatus === 'payment_failed') {
     return true;
   }

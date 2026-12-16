@@ -163,6 +163,7 @@ export async function placeOrderTransaction(params: {
   couponCode?: string;
   customerName: string;
   customerPhone?: string;
+  skipCartUpdate?: boolean;
 }): Promise<{ orderId: string; otpCode: string }> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified) {
@@ -170,7 +171,7 @@ export async function placeOrderTransaction(params: {
   }
 
   const safeKey = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '');
-  const orderId = `ord_${safeKey.slice(0, 36)}`;
+  const orderId = `ord_${safeKey.slice(0, 110)}`;
   const otpCode = generateFourDigitOtp();
   const otpSalt = generateSalt(16);
   const otpHash = await sha256Hex(`${otpCode}:${otpSalt}`);
@@ -354,12 +355,14 @@ export async function placeOrderTransaction(params: {
         updatedAt: serverTimestamp(),
       });
 
-      const cartRef = doc(db, 'carts', user.uid);
-      tx.set(cartRef, {
-        userId: user.uid,
-        items: [],
-        updatedAt: serverTimestamp(),
-      });
+      if (!params.skipCartUpdate) {
+        const cartRef = doc(db, 'carts', user.uid);
+        tx.set(cartRef, {
+          userId: user.uid,
+          items: [],
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       return {
         orderId,

@@ -14,19 +14,20 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { formatCurrency } from '../utils/geo';
 import { BrandMark } from '../components/common/BrandMark';
-import { ConfirmModal } from '../components/common/ConfirmModal';
 import { NotificationBellButton } from '../components/common/NotificationCenter';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
+import { SeparateOrderModal } from '../components/customer/SeparateOrderModal';
 
 export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isAdmin } = useAuth();
   const {
+    merchantGroups,
     totalItems,
     itemSubtotal,
     selectedLocation,
-    switchShopPrompt,
-    confirmSwitchShop,
-    cancelSwitchShop,
+    separateOrderPrompt,
+    confirmSeparateOrder,
+    dismissSeparateOrder,
   } = useCart();
   const navigate = useNavigate();
   const location = useLocation();
@@ -118,6 +119,7 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               {totalItems > 0 ? (
                 <span className="font-mono tabular-nums">
                   {totalItems} · {formatCurrency(itemSubtotal)}
+                  {merchantGroups.length > 1 ? ` (${merchantGroups.length} shops)` : ''}
                 </span>
               ) : (
                 <span>Cart</span>
@@ -168,18 +170,10 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         })}
       </nav>
 
-      <ConfirmModal
-        open={Boolean(switchShopPrompt)}
-        title="Replace items in cart?"
-        description={
-          switchShopPrompt
-            ? `Your cart currently has items from ${switchShopPrompt.currentShopName}. ZINGO delivers from one store per order. Clear your cart and add "${switchShopPrompt.pendingProduct.name}" from ${switchShopPrompt.newShop.name}?`
-            : ''
-        }
-        confirmLabel="Clear & Switch Store"
-        cancelLabel="Keep Current Cart"
-        onConfirm={confirmSwitchShop}
-        onCancel={cancelSwitchShop}
+      <SeparateOrderModal
+        prompt={separateOrderPrompt}
+        onConfirm={confirmSeparateOrder}
+        onCancel={dismissSeparateOrder}
       />
     </div>
   );

@@ -28,13 +28,18 @@ import {
   filterServiceableShopsAndProducts,
   isShopServiceableForLocation,
 } from '../../utils/locationFilter';
+import {
+  findAlternativeMerchantProducts,
+  type AlternativeProductMatch,
+} from '../../utils/multiMerchant';
 import { formatProductPack } from '../../utils/productUnits';
 import { LeafletMap } from '../../components/common/LeafletMap';
 import { ProductImage } from '../../components/common/ProductImage';
+import { AlternativeOffersSection } from '../../components/customer/AlternativeOffersSection';
 import { ProductCard } from '../../components/customer/ProductCard';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/common/StateViews';
 import { PUNE_DEFAULT_PINCODE, PUNE_QUICK_LOCATIONS } from '../../constants/locations';
-import type { Review } from '../../types';
+import type { Product, Review } from '../../types';
 
 export const CustomerLocationPage: React.FC = () => {
   const { selectedLocation, setSelectedLocation } = useCart();
@@ -372,10 +377,27 @@ export const CustomerNearbyShopsPage: React.FC = () => {
 
 export const CustomerShopDetailsPage: React.FC = () => {
   const { shopId } = useParams<{ shopId: string }>();
-  const { selectedLocation } = useCart();
+  const {
+    merchantGroups,
+    selectedLocation,
+    addToCart,
+    openSeparateOrderPrompt,
+    isSuggestionDismissed,
+  } = useCart();
   const { shops, categories, products, serviceAreas, loading, error, reload } = useCustomerCatalog();
+  const { showToast } = useToast();
   const [selectedCat, setSelectedCat] = useState<string>('all');
+  const [storeSearch, setStoreSearch] = useState('');
+  const [debouncedStoreSearch, setDebouncedStoreSearch] = useState('');
+  const [lastAutoPromptKey, setLastAutoPromptKey] = useState('');
   const [reviews, setReviews] = useState<Review[]>([]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedStoreSearch(storeSearch.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [storeSearch]);
 
   useEffect(() => {
     if (!shopId) return;
@@ -396,10 +418,103 @@ export const CustomerShopDetailsPage: React.FC = () => {
       .catch(() => setReviews([]));
   }, [shopId]);
 
+  const shop = useMemo(() => shops.find((s) => s.shopId === shopId), [shops, shopId]);
+  const shopProducts = useMemo(
+    () => (shop ? products.filter((p) => p.shopId === shop.shopId) : []),
+    [products, shop]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const catList =
+      selectedCat === 'all' ? shopProducts : shopProducts.filter((p) => p.categoryId === selectedCat);
+    const term = debouncedStoreSearch.toLowerCase();
+    if (!term) return catList;
+    return catList.filter((p) => {
+      const hay = [
+        p.name.toLowerCase(),
+        p.categoryName?.toLowerCase() || '',
+        p.description?.toLowerCase() || '',
+        ...(p.searchKeywords || []).map((k) => k.toLowerCase()),
+      ].join(' ');
+      return hay.includes(term);
+    });
+  }, [shopProducts, selectedCat, debouncedStoreSearch]);
+
+  const hasInStockShopMatch = filteredProducts.some((p) => p.isAvailable && p.stockQuantity > 0);
+  const outOfStockShopMatches = filteredProducts.filter((p) => !p.isAvailable || p.stockQuantity <= 0);
+
+  const nearbyAlternatives = useMemo(() => {
+    if (!shop) return [];
+    if (debouncedStoreSearch.length >= 2 && !hasInStockShopMatch) {
+      return findAlternativeMerchantProducts({
+        queryOrProduct: debouncedStoreSearch,
+        excludedShopId: shop.shopId,
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+        limitResults: 6,
+      });
+    }
+    if (outOfStockShopMatches.length > 0 && debouncedStoreSearch.length >= 2) {
+      return findAlternativeMerchantProducts({
+        queryOrProduct: outOfStockShopMatches[0],
+        excludedShopId: shop.shopId,
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+        limitResults: 6,
+      });
+    }
+    return [];
+  }, [
+    shop,
+    debouncedStoreSearch,
+    hasInStockShopMatch,
+    outOfStockShopMatches,
+    shops,
+    products,
+    selectedLocation,
+    serviceAreas,
+  ]);
+
+  useEffect(() => {
+    if (!shop || debouncedStoreSearch.length < 2 || hasInStockShopMatch || nearbyAlternatives.length === 0) {
+      return;
+    }
+    const top = nearbyAlternatives[0];
+    const promptKey = `${shop.shopId}::${debouncedStoreSearch.toLowerCase()}::${top.product.productId}`;
+    if (lastAutoPromptKey === promptKey) return;
+    if (isSuggestionDismissed(top.product.productId, top.shop.shopId)) return;
+
+    setLastAutoPromptKey(promptKey);
+    openSeparateOrderPrompt({
+      reason: 'unavailable_alternative',
+      existingShopNames: merchantGroups.map((g) => g.shopName),
+      sourceShopName: shop.name,
+      sourceProductName: outOfStockShopMatches[0]?.name || debouncedStoreSearch,
+      newShop: top.shop,
+      pendingProduct: top.product,
+      matchLabel: top.matchLabel,
+      etaMins: top.etaMins,
+      distanceKm: top.distanceKm,
+    });
+  }, [
+    shop,
+    debouncedStoreSearch,
+    hasInStockShopMatch,
+    nearbyAlternatives,
+    lastAutoPromptKey,
+    isSuggestionDismissed,
+    openSeparateOrderPrompt,
+    merchantGroups,
+    outOfStockShopMatches,
+  ]);
+
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
-  const shop = shops.find((s) => s.shopId === shopId);
   if (!shop) {
     return (
       <EmptyState
@@ -434,12 +549,54 @@ export const CustomerShopDetailsPage: React.FC = () => {
     );
   }
 
-  const shopProducts = products.filter((p) => p.shopId === shop.shopId);
-  const filteredProducts =
-    selectedCat === 'all'
-      ? shopProducts
-      : shopProducts.filter((p) => p.categoryId === selectedCat);
   const distKm = haversineDistanceKm(selectedLocation.lat, selectedLocation.lng, shop.lat, shop.lng);
+
+  const handleFindProductAlternatives = (targetProduct: Product) => {
+    const matches = findAlternativeMerchantProducts({
+      queryOrProduct: targetProduct,
+      excludedShopId: shop.shopId,
+      shops,
+      products,
+      selectedLocation,
+      serviceAreas,
+      limitResults: 4,
+    });
+    if (matches.length === 0) {
+      showToast('info', 'No nearby alternative', 'No other serviceable nearby store currently stocks this item.');
+      return;
+    }
+    const top = matches[0];
+    openSeparateOrderPrompt({
+      reason: 'unavailable_alternative',
+      existingShopNames: merchantGroups.map((g) => g.shopName),
+      sourceShopName: shop.name,
+      sourceProductName: targetProduct.name,
+      newShop: top.shop,
+      pendingProduct: top.product,
+      matchLabel: top.matchLabel,
+      etaMins: top.etaMins,
+      distanceKm: top.distanceKm,
+    });
+  };
+
+  const handleSelectAlternativeOffer = async (match: AlternativeProductMatch) => {
+    const alreadyInGroup = merchantGroups.some((g) => g.shopId === match.shop.shopId);
+    if (alreadyInGroup) {
+      await addToCart(match.product, match.shop, { bypassPrompt: true });
+      return;
+    }
+    openSeparateOrderPrompt({
+      reason: 'unavailable_alternative',
+      existingShopNames: merchantGroups.map((g) => g.shopName),
+      sourceShopName: shop.name,
+      sourceProductName: debouncedStoreSearch || match.product.name,
+      newShop: match.shop,
+      pendingProduct: match.product,
+      matchLabel: match.matchLabel,
+      etaMins: match.etaMins,
+      distanceKm: match.distanceKm,
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -489,6 +646,18 @@ export const CustomerShopDetailsPage: React.FC = () => {
         </div>
       </div>
 
+      <div className="relative max-w-lg">
+        <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+        <input
+          type="search"
+          value={storeSearch}
+          onChange={(e) => setStoreSearch(e.target.value)}
+          placeholder={`Search inside ${shop.name} (if unavailable, nearby shops appear)...`}
+          aria-label={`Search products in ${shop.name}`}
+          className="w-full rounded-xl border border-black/10 bg-white py-2.5 pl-10 pr-4 text-sm text-[#172019] placeholder:text-neutral-400 focus:border-[#16A34A] focus:outline-none"
+        />
+      </div>
+
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         <button
           type="button"
@@ -522,14 +691,34 @@ export const CustomerShopDetailsPage: React.FC = () => {
       </div>
 
       {filteredProducts.length === 0 ? (
-        <EmptyState title="No matching products" description="Try another category filter." />
+        <EmptyState
+          title={debouncedStoreSearch ? `"${debouncedStoreSearch}" is not available at ${shop.name}` : 'No matching products'}
+          description={
+            nearbyAlternatives.length > 0
+              ? 'Good news! Other nearby serviceable shops have matching items available below.'
+              : 'Try another keyword or category filter.'
+          }
+        />
       ) : (
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
           {filteredProducts.map((p) => (
-            <ProductCard key={p.productId} product={p} shop={shop} />
+            <ProductCard
+              key={p.productId}
+              product={p}
+              shop={shop}
+              onFindAlternatives={handleFindProductAlternatives}
+            />
           ))}
         </div>
       )}
+
+      <AlternativeOffersSection
+        title="Available at another nearby shop!"
+        subtitle={`"${debouncedStoreSearch}" is currently unavailable at ${shop.name}. Add from another nearby serviceable shop as a separate order:`}
+        matches={nearbyAlternatives}
+        onSelectMatch={handleSelectAlternativeOffer}
+        activeCartShopIds={merchantGroups.map((g) => g.shopId)}
+      />
 
       {reviews.length > 0 && (
         <section className="rounded-2xl border border-black/8 bg-white p-6">
@@ -700,16 +889,46 @@ export const CustomerProductListingPage: React.FC = () => {
 export const CustomerProductDetailsPage: React.FC = () => {
   const { productId } = useParams<{ productId: string }>();
   const { products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
-  const { cart, selectedLocation, addToCart, updateQuantity, markProductViewed } = useCart();
+  const {
+    cart,
+    merchantGroups,
+    selectedLocation,
+    addToCart,
+    updateQuantity,
+    markProductViewed,
+    openSeparateOrderPrompt,
+  } = useCart();
 
   useEffect(() => {
     if (productId) markProductViewed(productId);
   }, [productId, markProductViewed]);
 
+  const product = products.find((p) => p.productId === productId);
+  const shop = product ? shops.find((s) => s.shopId === product.shopId) : undefined;
+  const serviceability = shop
+    ? isShopServiceableForLocation(shop, selectedLocation, serviceAreas)
+    : { serviceable: false, reason: 'Store unavailable.' };
+
+  const isUnavailableHere =
+    Boolean(product) &&
+    (!serviceability.serviceable || !product?.isAvailable || product.stockQuantity <= 0);
+
+  const nearbyAlternatives = useMemo(() => {
+    if (!product || !isUnavailableHere) return [];
+    return findAlternativeMerchantProducts({
+      queryOrProduct: product,
+      excludedShopId: product.shopId,
+      shops,
+      products,
+      selectedLocation,
+      serviceAreas,
+      limitResults: 6,
+    });
+  }, [product, isUnavailableHere, shops, products, selectedLocation, serviceAreas]);
+
   if (loading) return <LoadingSkeleton rows={3} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
-  const product = products.find((p) => p.productId === productId);
   if (!product) {
     return (
       <EmptyState
@@ -724,16 +943,31 @@ export const CustomerProductDetailsPage: React.FC = () => {
     );
   }
 
-  const shop = shops.find((s) => s.shopId === product.shopId);
-  const serviceability = shop
-    ? isShopServiceableForLocation(shop, selectedLocation, serviceAreas)
-    : { serviceable: false, reason: 'Store unavailable.' };
   const cartItem = cart.items.find((i) => i.productId === product.productId);
   const qtyInCart = cartItem?.quantity || 0;
   const discountPct =
     product.mrp > product.sellingPrice
       ? Math.round(((product.mrp - product.sellingPrice) / product.mrp) * 100)
       : 0;
+
+  const handleSelectAlternativeOffer = async (match: AlternativeProductMatch) => {
+    const alreadyInGroup = merchantGroups.some((g) => g.shopId === match.shop.shopId);
+    if (alreadyInGroup) {
+      await addToCart(match.product, match.shop, { bypassPrompt: true });
+      return;
+    }
+    openSeparateOrderPrompt({
+      reason: 'unavailable_alternative',
+      existingShopNames: merchantGroups.map((g) => g.shopName),
+      sourceShopName: shop?.name || 'selected store',
+      sourceProductName: product.name,
+      newShop: match.shop,
+      pendingProduct: match.product,
+      matchLabel: match.matchLabel,
+      etaMins: match.etaMins,
+      distanceKm: match.distanceKm,
+    });
+  };
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -802,7 +1036,7 @@ export const CustomerProductDetailsPage: React.FC = () => {
                 <div className="inline-flex h-12 items-center rounded-xl bg-[#16A34A] text-white">
                   <button
                     type="button"
-                    onClick={() => updateQuantity(product.productId, qtyInCart - 1)}
+                    onClick={() => updateQuantity(product.productId, qtyInCart - 1, shop?.shopId)}
                     className="flex h-12 w-12 items-center justify-center rounded-l-xl hover:bg-[#15803D]"
                   >
                     <Minus className="h-4 w-4" />
@@ -837,6 +1071,16 @@ export const CustomerProductDetailsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {isUnavailableHere && (
+        <AlternativeOffersSection
+          title="Product available at another nearby shop!"
+          subtitle={`Currently unavailable from ${shop?.name || 'this store'}. You can order a matching product as a separate order:`}
+          matches={nearbyAlternatives}
+          onSelectMatch={handleSelectAlternativeOffer}
+          activeCartShopIds={merchantGroups.map((g) => g.shopId)}
+        />
+      )}
     </div>
   );
 };
@@ -846,7 +1090,7 @@ export const CustomerSearchPage: React.FC = () => {
   const initialQuery = searchParams.get('q') || '';
   const [term, setTerm] = useState(initialQuery);
   const [debounced, setDebounced] = useState(initialQuery);
-  const { selectedLocation } = useCart();
+  const { merchantGroups, selectedLocation } = useCart();
   const { products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
 
   useEffect(() => {
@@ -885,6 +1129,15 @@ export const CustomerSearchPage: React.FC = () => {
     });
   }, [debounced, eligibleProducts, shopMap]);
 
+  const activeCartShopIds = useMemo(
+    () => new Set(merchantGroups.map((g) => g.shopId)),
+    [merchantGroups]
+  );
+  const hasMatchInActiveCartShop = useMemo(
+    () => results.some((p) => activeCartShopIds.has(p.shopId)),
+    [results, activeCartShopIds]
+  );
+
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
@@ -904,6 +1157,14 @@ export const CustomerSearchPage: React.FC = () => {
           />
         </div>
       </div>
+
+      {debounced && merchantGroups.length > 0 && results.length > 0 && !hasMatchInActiveCartShop && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <strong>"{term.trim()}"</strong> is not currently listed/in stock at{' '}
+          <strong>{merchantGroups.map((g) => g.shopName).join(', ')}</strong>. Matching products
+          from other nearby serviceable shops are shown below — adding one creates a separate order.
+        </div>
+      )}
 
       {results.length === 0 ? (
         <EmptyState

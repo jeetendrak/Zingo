@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { AuthScreen } from './components/common/AuthScreen';
@@ -215,6 +215,7 @@ const MerchantPortalRoutes: React.FC<{ basePath?: '/merchant' | '/store' }> = ({
 
   return (
     <MerchantLayout
+      merchant={merchant}
       activeShop={activeShop}
       shops={shops}
       selectedShopId={selectedShopId}
@@ -286,6 +287,7 @@ const MerchantPortalRoutes: React.FC<{ basePath?: '/merchant' | '/store' }> = ({
           element={
             <MerchantOrderDetailsPage
               orders={orders}
+              shop={activeShop}
               isSubscriptionExpired={isSubscriptionExpired}
             />
           }
@@ -453,11 +455,25 @@ const AdminPortalRoutes: React.FC = () => {
         />
         <Route
           path="products"
-          element={<AdminProductsInventoryPage products={products} mode="products" />}
+          element={
+            <AdminProductsInventoryPage
+              products={products}
+              shops={shops}
+              categories={categories}
+              mode="products"
+            />
+          }
         />
         <Route
           path="inventory"
-          element={<AdminProductsInventoryPage products={products} mode="inventory" />}
+          element={
+            <AdminProductsInventoryPage
+              products={products}
+              shops={shops}
+              categories={categories}
+              mode="inventory"
+            />
+          }
         />
         <Route
           path="payments"
@@ -517,6 +533,15 @@ const NotFoundPage: React.FC = () => (
   </div>
 );
 
+const RouteErrorBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const location = useLocation();
+  return (
+    <ErrorBoundary resetKey={`${location.pathname}${location.search}${location.key}`}>
+      {children}
+    </ErrorBoundary>
+  );
+};
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -527,66 +552,68 @@ export default function App() {
               <NotificationProvider>
                 <OfflineIndicator />
                 <NotificationDrawer />
-                <Routes>
-                  <Route path="/" element={<PortalLandingPage />} />
-                  <Route
-                    path="/login"
-                    element={
-                      <AuthScreen
-                        redirectOnAuth
-                        portalTitle="Sign In to ZINGO"
-                        portalSubtitle="Sign in with your verified Google or email account to continue to your portal."
-                      />
-                    }
-                  />
-                  <Route path="/customer/*" element={<CustomerPortalRoutes />} />
-                  <Route
-                    path="/merchant/*"
-                    element={
-                      <ProtectedRoute
-                        portalTitle="ZINGO Merchant Portal"
-                        portalSubtitle="Sign in with a verified account to register or manage your dark store."
-                      >
-                        <MerchantPortalRoutes basePath="/merchant" />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/store/*"
-                    element={
-                      <ProtectedRoute
-                        portalTitle="ZINGO Store Partner Portal"
-                        portalSubtitle="Sign in with a verified account to register or manage your store."
-                      >
-                        <MerchantPortalRoutes basePath="/store" />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/delivery/*"
-                    element={
-                      <ProtectedRoute
-                        portalTitle="ZINGO Delivery Partner App"
-                        portalSubtitle="Sign in with a verified account to accept pickups and verify 4-digit delivery OTPs."
-                      >
-                        <DeliveryPortalRoutes />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/admin/*"
-                    element={
-                      <ProtectedRoute
-                        requiredRole="super_admin"
-                        portalTitle="ZINGO Admin Control Room"
-                        portalSubtitle="Restricted to verified Super Admin accounts."
-                      >
-                        <AdminPortalRoutes />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route path="*" element={<NotFoundPage />} />
-                </Routes>
+                <RouteErrorBoundary>
+                  <Routes>
+                    <Route path="/" element={<PortalLandingPage />} />
+                    <Route
+                      path="/login"
+                      element={
+                        <AuthScreen
+                          redirectOnAuth
+                          portalTitle="Sign In to ZINGO"
+                          portalSubtitle="Sign in with your verified Google or email account to continue to your portal."
+                        />
+                      }
+                    />
+                    <Route path="/customer/*" element={<CustomerPortalRoutes />} />
+                    <Route
+                      path="/merchant/*"
+                      element={
+                        <ProtectedRoute
+                          portalTitle="ZINGO Merchant Portal"
+                          portalSubtitle="Sign in with a verified account to register or manage your dark store."
+                        >
+                          <MerchantPortalRoutes basePath="/merchant" />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/store/*"
+                      element={
+                        <ProtectedRoute
+                          portalTitle="ZINGO Store Partner Portal"
+                          portalSubtitle="Sign in with a verified account to register or manage your store."
+                        >
+                          <MerchantPortalRoutes basePath="/store" />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/delivery/*"
+                      element={
+                        <ProtectedRoute
+                          portalTitle="ZINGO Delivery Partner App"
+                          portalSubtitle="Sign in with a verified account to accept pickups and verify 4-digit delivery OTPs."
+                        >
+                          <DeliveryPortalRoutes />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/admin/*"
+                      element={
+                        <ProtectedRoute
+                          requiredRole="super_admin"
+                          portalTitle="ZINGO Admin Control Room"
+                          portalSubtitle="Restricted to verified Super Admin accounts."
+                        >
+                          <AdminPortalRoutes />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Routes>
+                </RouteErrorBoundary>
               </NotificationProvider>
             </BrowserRouter>
           </CartProvider>

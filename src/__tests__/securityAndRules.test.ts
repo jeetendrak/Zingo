@@ -222,6 +222,8 @@ describe('Role-Based Home Routing, Location Isolation & Subscription Guards', ()
       },
     ];
 
+    expect(isShopSubscriptionExpired(null, now)).toBe(false);
+    expect(isShopSubscriptionExpired(undefined, now)).toBe(false);
     expect(isShopSubscriptionExpired(expiredPuneShop, now)).toBe(true);
     expect(isShopSubscriptionExpired(puneShop, now)).toBe(false);
 

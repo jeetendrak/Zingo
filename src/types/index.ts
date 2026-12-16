@@ -221,6 +221,8 @@ export interface Product {
 
 export interface CartItem {
   productId: string;
+  shopId?: string;
+  shopName?: string;
   name: string;
   unit: string;
   packSize?: number;
@@ -229,6 +231,13 @@ export interface CartItem {
   mrp: number;
   imageUrl?: string;
   quantity: number;
+}
+
+export interface MerchantCartGroup {
+  shopId: string;
+  shopName: string;
+  items: CartItem[];
+  couponCode: string;
 }
 
 export interface Cart {

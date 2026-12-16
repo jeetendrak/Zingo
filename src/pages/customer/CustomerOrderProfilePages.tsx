@@ -58,7 +58,7 @@ const STATUS_STEPS: Array<{ key: string; label: string }> = [
 
 export const CustomerOrderHistoryPage: React.FC = () => {
   const { user } = useAuth();
-  const { addToCart, clearCart } = useCart();
+  const { addBatchToShopGroup } = useCart();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -99,20 +99,19 @@ export const CustomerOrderHistoryPage: React.FC = () => {
         return;
       }
       const shop = shopSnap.data() as Shop;
-      await clearCart();
-      let added = 0;
+      const availableToAdd: Array<{ product: Product; quantity: number }> = [];
       for (const item of order.items) {
         const prodSnap = await getDoc(doc(db, 'products', item.productId));
         if (prodSnap.exists()) {
           const prod = prodSnap.data() as Product;
           if (prod.isAvailable && prod.stockQuantity > 0) {
-            await addToCart(prod, shop);
-            added++;
+            availableToAdd.push({ product: prod, quantity: item.quantity });
           }
         }
       }
-      if (added > 0) {
-        showToast('success', 'Items added to cart', `${added} item(s) restored from order.`);
+      if (availableToAdd.length > 0) {
+        await addBatchToShopGroup(availableToAdd, shop);
+        showToast('success', 'Items added to cart', `${availableToAdd.length} item(s) added to ${shop.name} order.`);
         navigate('/customer/cart');
       } else {
         showToast('error', 'Items out of stock', 'None of the items from that order are currently available.');
