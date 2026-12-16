@@ -128,6 +128,13 @@ export const AdminOverviewPage: React.FC<{
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/admin/demo-data"
+            className="inline-flex items-center gap-2 rounded-xl border border-black/12 bg-white px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-neutral-50"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Demo Console
+          </Link>
           <button
             type="button"
             disabled={seeding}
@@ -257,6 +264,10 @@ export const AdminOrdersPage: React.FC<{
 
   const handleAssignPartner = async () => {
     if (!reassignOrder || !selectedPartnerId) return;
+    if (reassignOrder.deliveryMode === 'store_self_delivery') {
+      showToast('error', 'Store Self Delivery order', 'Self-delivery stores dispatch their own runners directly.');
+      return;
+    }
     const partner = approvedPartners.find((p) => p.partnerId === selectedPartnerId);
     if (!partner) return;
 
@@ -366,13 +377,14 @@ export const AdminOrdersPage: React.FC<{
                 <th className="px-4 py-3 font-bold">Customer & Store</th>
                 <th className="px-4 py-3 font-bold">Total (COD)</th>
                 <th className="px-4 py-3 font-bold">Status</th>
-                <th className="px-4 py-3 font-bold">Rider</th>
+                <th className="px-4 py-3 font-bold">Fulfilment / Rider</th>
                 <th className="px-4 py-3 font-bold">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/6">
               {filtered.map((o) => {
                 const terminal = ['delivered', 'cancelled', 'rejected'].includes(o.orderStatus);
+                const isSelfDelivery = o.deliveryMode === 'store_self_delivery';
                 return (
                   <tr key={o.orderId}>
                     <td className="px-4 py-3 font-mono font-bold text-[#172019]">
@@ -392,21 +404,38 @@ export const AdminOrdersPage: React.FC<{
                       {o.orderStatus.replace(/_/g, ' ')}
                     </td>
                     <td className="px-4 py-3 text-neutral-700">
-                      {o.deliveryPartnerName || <span className="text-neutral-400">Unassigned</span>}
+                      {isSelfDelivery ? (
+                        <div>
+                          <span className="font-semibold text-[#172019]">Store Self Delivery</span>
+                          {o.selfDeliveryStaffName && (
+                            <p className="text-[11px] text-neutral-500">
+                              Runner: {o.selfDeliveryStaffName}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        o.deliveryPartnerName || <span className="text-neutral-400">Unassigned (ZINGO Rider)</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
-                      {!terminal && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReassignOrder(o);
-                            setSelectedPartnerId(o.deliveryPartnerId || approvedPartners[0]?.partnerId || '');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1.5 font-semibold hover:bg-neutral-50"
-                        >
-                          <Bike className="h-3.5 w-3.5" />
-                          {o.deliveryPartnerId ? 'Reassign' : 'Assign Rider'}
-                        </button>
+                      {isSelfDelivery ? (
+                        <span className="inline-block rounded-lg bg-[#F8F9F5] px-2.5 py-1 text-[11px] font-semibold text-neutral-600">
+                          Store Managed
+                        </span>
+                      ) : (
+                        !terminal && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReassignOrder(o);
+                              setSelectedPartnerId(o.deliveryPartnerId || approvedPartners[0]?.partnerId || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1.5 font-semibold hover:bg-neutral-50"
+                          >
+                            <Bike className="h-3.5 w-3.5" />
+                            {o.deliveryPartnerId ? 'Reassign' : 'Assign Rider'}
+                          </button>
+                        )
                       )}
                     </td>
                   </tr>

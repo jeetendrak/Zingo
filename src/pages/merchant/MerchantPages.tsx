@@ -1,18 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertTriangle,
   ArrowLeft,
-  CheckCircle2,
   Clock,
+  FolderPlus,
   Minus,
-  Package,
   Plus,
   Search,
-  ShoppingBag,
-  Store,
   Trash2,
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
@@ -23,9 +20,10 @@ import {
   resolveLowStockRefillAlerts,
   triggerLowStockRefillAlert,
 } from '../../lib/alerts';
-import { DEFAULT_PUNE_LOCATION } from '../../constants/locations';
-import { updateMerchantOrderStatus } from '../../lib/firestore';
+import { DEFAULT_PUNE_LOCATION, PUNE_DEFAULT_PINCODE } from '../../constants/locations';
+import { createId, updateMerchantOrderStatus } from '../../lib/firestore';
 import {
+  categoryRequestSchema,
   merchantRegisterSchema,
   productFormSchema,
   shopProfileSchema,
@@ -33,29 +31,33 @@ import {
   type ProductFormValues,
   type ShopProfileValues,
 } from '../../schemas';
+import {
+  buildProductPackFields,
+  formatProductPack,
+  PACK_SIZE_PRESETS,
+  parseLegacyPackUnit,
+  UNIT_PRESETS,
+} from '../../utils/productUnits';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap } from '../../components/common/LeafletMap';
 import { ProductImage } from '../../components/common/ProductImage';
+import {
+  PRODUCT_PRESET_IMAGES,
+  ProductImageSelector,
+} from '../../components/merchant/ProductImageSelector';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
-import type { Category, MerchantProfile, Order, Product, Shop } from '../../types';
-
-const PRESET_IMAGES = [
-  { label: 'Hybrid Red Tomatoes', url: '/products/hybrid-red-tomatoes.svg' },
-  { label: 'Red Onions (Nasik)', url: '/products/red-onions-nasik.svg' },
-  { label: 'Fresh Cooking Potatoes', url: '/products/fresh-cooking-potatoes.svg' },
-  { label: 'Full Cream Fresh Milk', url: '/products/full-cream-fresh-milk.svg' },
-  { label: 'Fresh Malai Paneer Block', url: '/products/fresh-malai-paneer-block.svg' },
-  { label: '100% Whole Wheat Brown Bread', url: '/products/100-whole-wheat-brown-bread.svg' },
-  { label: 'Chakki Fresh Whole Wheat Atta', url: '/products/chakki-fresh-whole-wheat-atta.svg' },
-  { label: 'Matte Gel Sunscreen SPF 50', url: '/products/matte-gel-sunscreen-spf-50-pa.svg' },
-  { label: 'Vitamin C Face Wash', url: '/products/vitamin-c-brightening-gel-face-wash.svg' },
-  { label: 'Kettle Sea Salt Chips', url: '/products/kettle-cooked-sea-salt-potato-chips.svg' },
-  { label: 'Tender Coconut Water', url: '/products/100-pure-tender-coconut-water.svg' },
-  { label: 'Liquid Laundry Detergent', url: '/products/front-top-load-liquid-laundry-detergent.svg' },
-];
+import type {
+  Category,
+  CategoryRequest,
+  DeliveryMode,
+  MerchantProfile,
+  Order,
+  Product,
+  Shop,
+} from '../../types';
 
 export const MerchantOnboardingOrApproval: React.FC<{
   merchant: MerchantProfile | null;
@@ -75,6 +77,9 @@ export const MerchantOnboardingOrApproval: React.FC<{
       shopName: '',
       shopAddress: '',
       shopArea: DEFAULT_PUNE_LOCATION.label,
+      shopCity: DEFAULT_PUNE_LOCATION.city,
+      shopPincode: DEFAULT_PUNE_LOCATION.pincode || PUNE_DEFAULT_PINCODE,
+      deliveryMode: 'zingo_partner',
       lat: DEFAULT_PUNE_LOCATION.lat,
       lng: DEFAULT_PUNE_LOCATION.lng,
     },
@@ -99,6 +104,8 @@ export const MerchantOnboardingOrApproval: React.FC<{
         phone: values.phone,
         gstNumber: values.gstNumber || '',
         approvalStatus: 'pending',
+        subscriptionStatus: 'trial',
+        currentPlan: 'monthly_500',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -111,15 +118,25 @@ export const MerchantOnboardingOrApproval: React.FC<{
         description: `${values.shopName} hyperlocal express store on ZINGO.`,
         address: values.shopAddress,
         area: values.shopArea,
+        city: values.shopCity,
+        state: 'Maharashtra',
+        pincode: values.shopPincode,
+        serviceablePincodes: [values.shopPincode],
         lat: values.lat,
         lng: values.lng,
         deliveryRadiusKm: 5,
+        deliveryMode: values.deliveryMode,
+        deliveryAvailable: true,
+        selfDeliveryFee: 25,
         isOpen: false,
         openTime: '07:00',
         closeTime: '23:00',
         prepTimeMins: 5,
         imageUrl: '/src/assets/images/zingo_dark_store_1797390403501.jpg',
         approvalStatus: 'pending',
+        subscriptionStatus: 'trial',
+        addressVerificationStatus: 'verified',
+        preciseAddressPending: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -165,7 +182,7 @@ export const MerchantOnboardingOrApproval: React.FC<{
           </p>
         )}
         <p className="mt-4 text-xs text-neutral-500">
-          An administrator must approve your merchant account before your storefront appears to ZINGO customers.
+          An administrator must approve your merchant account before your storefront appears to ZINGO customers (7-day free trial starts on approval).
         </p>
       </div>
     );
@@ -177,7 +194,7 @@ export const MerchantOnboardingOrApproval: React.FC<{
         Register Your ZINGO Dark Store
       </h1>
       <p className="mt-1 text-sm text-neutral-600">
-        Submit your merchant business details and drop a map pin for your pickup location.
+        Includes a 7-day free trial upon Super Admin approval (₹500/month thereafter).
       </p>
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="mt-6 space-y-5">
@@ -212,7 +229,7 @@ export const MerchantOnboardingOrApproval: React.FC<{
             <label className="mb-1 block text-xs font-semibold">GSTIN (Optional)</label>
             <input
               {...form.register('gstNumber')}
-              placeholder="29ABCDE1234F1Z5"
+              placeholder="27ABCDE1234F1Z5"
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
             />
           </div>
@@ -237,6 +254,22 @@ export const MerchantOnboardingOrApproval: React.FC<{
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
             />
           </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">City</label>
+            <input
+              {...form.register('shopCity')}
+              placeholder="Pune"
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">PIN Code</label>
+            <input
+              {...form.register('shopPincode')}
+              placeholder="411021"
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 font-mono text-sm"
+            />
+          </div>
         </div>
 
         <div>
@@ -246,6 +279,36 @@ export const MerchantOnboardingOrApproval: React.FC<{
             placeholder="Building, street, floor, landmark"
             className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
           />
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold">Order Delivery Fulfilment Mode</label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-black/12 p-3 text-xs">
+              <input
+                type="radio"
+                value="zingo_partner"
+                {...form.register('deliveryMode')}
+                className="mt-0.5 accent-[#16A34A]"
+              />
+              <div>
+                <p className="font-bold text-[#172019]">Option B: ZINGO Delivery Partner</p>
+                <p className="text-neutral-500">Dispatch orders to verified ZINGO fleet riders.</p>
+              </div>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-black/12 p-3 text-xs">
+              <input
+                type="radio"
+                value="store_self_delivery"
+                {...form.register('deliveryMode')}
+                className="mt-0.5 accent-[#16A34A]"
+              />
+              <div>
+                <p className="font-bold text-[#172019]">Option A: Store Self Delivery</p>
+                <p className="text-neutral-500">Fulfil directly with your own store delivery staff.</p>
+              </div>
+            </label>
+          </div>
         </div>
 
         <div>
@@ -285,8 +348,12 @@ export const MerchantDashboardPage: React.FC<{
   products: Product[];
   orders: Order[];
   loading: boolean;
-}> = ({ merchant, shop, products, orders, loading }) => {
+  isSubscriptionExpired?: boolean;
+  trialDaysRemaining?: number | null;
+}> = ({ merchant, shop, products, orders, loading, isSubscriptionExpired = false }) => {
   const { showToast } = useToast();
+  const location = useLocation();
+  const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const [busyId, setBusyId] = useState<string | null>(null);
 
   if (loading) return <LoadingSkeleton rows={4} />;
@@ -308,6 +375,10 @@ export const MerchantDashboardPage: React.FC<{
     order: Order,
     next: 'accepted' | 'preparing' | 'ready_for_pickup'
   ) => {
+    if (next === 'accepted' && isSubscriptionExpired) {
+      showToast('error', 'Subscription expired', 'Renew your store plan before accepting new orders.');
+      return;
+    }
     setBusyId(order.orderId);
     try {
       await updateMerchantOrderStatus(order, next);
@@ -334,7 +405,9 @@ export const MerchantDashboardPage: React.FC<{
           <p className="mt-2 font-mono text-3xl font-extrabold text-[#172019] tabular-nums">
             {active.length}
           </p>
-          <p className="mt-1 text-xs text-neutral-500">Packing or out for delivery</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            {shop.deliveryMode === 'store_self_delivery' ? 'Store self-delivery' : 'ZINGO rider fleet'}
+          </p>
         </div>
         <div className="rounded-2xl border border-black/8 bg-white p-5">
           <p className="text-xs font-semibold text-neutral-500">Delivered Sales</p>
@@ -355,7 +428,7 @@ export const MerchantDashboardPage: React.FC<{
       <section className="rounded-2xl border border-black/8 bg-white p-5">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-bold text-[#172019]">Live Order Queue</h2>
-          <Link to="/merchant/orders" className="text-xs font-bold text-[#16A34A] hover:underline">
+          <Link to={`${basePath}/orders`} className="text-xs font-bold text-[#16A34A] hover:underline">
             View All Orders
           </Link>
         </div>
@@ -375,13 +448,17 @@ export const MerchantDashboardPage: React.FC<{
                 className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-black/8 bg-[#F8F9F5] p-4"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-mono font-bold text-[#172019]">
                       #{order.orderId.slice(-6).toUpperCase()}
                     </span>
                     <span>·</span>
                     <span className="font-semibold capitalize text-[#16A34A]">
                       {order.orderStatus.replace(/_/g, ' ')}
+                    </span>
+                    <span>·</span>
+                    <span className="text-neutral-600">
+                      {order.deliveryMode === 'store_self_delivery' ? 'Self Delivery' : 'ZINGO Rider'}
                     </span>
                     <span>·</span>
                     <span className="text-neutral-500">{formatDateTime(order.createdAt)}</span>
@@ -396,7 +473,7 @@ export const MerchantDashboardPage: React.FC<{
                   {order.orderStatus === 'pending' && (
                     <button
                       type="button"
-                      disabled={busyId === order.orderId}
+                      disabled={busyId === order.orderId || isSubscriptionExpired}
                       onClick={() => handleAction(order, 'accepted')}
                       className="rounded-xl bg-[#16A34A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
                     >
@@ -420,11 +497,13 @@ export const MerchantDashboardPage: React.FC<{
                       onClick={() => handleAction(order, 'ready_for_pickup')}
                       className="rounded-xl bg-[#172019] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
                     >
-                      Ready for Pickup
+                      {order.deliveryMode === 'store_self_delivery'
+                        ? 'Ready for Store Dispatch'
+                        : 'Ready for Pickup'}
                     </button>
                   )}
                   <Link
-                    to={`/merchant/orders/${order.orderId}`}
+                    to={`${basePath}/orders/${order.orderId}`}
                     className="rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-semibold text-[#172019]"
                   >
                     Manage
@@ -439,9 +518,27 @@ export const MerchantDashboardPage: React.FC<{
   );
 };
 
-export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop }) => {
+export const MerchantStoreProfilePage: React.FC<{
+  shop: Shop | null;
+  orders?: Order[];
+}> = ({ shop, orders = [] }) => {
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
+
+  const hasConflictingActiveOrders = useMemo(
+    () =>
+      orders.some((o) =>
+        [
+          'accepted',
+          'preparing',
+          'ready_for_pickup',
+          'assigned',
+          'picked_up',
+          'out_for_delivery',
+        ].includes(o.orderStatus)
+      ),
+    [orders]
+  );
 
   const form = useForm<ShopProfileValues>({
     resolver: zodResolver(shopProfileSchema),
@@ -450,6 +547,8 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
       description: shop?.description || '',
       address: shop?.address || '',
       area: shop?.area || '',
+      city: shop?.city || 'Pune',
+      pincode: shop?.pincode || PUNE_DEFAULT_PINCODE,
       lat: shop?.lat || DEFAULT_PUNE_LOCATION.lat,
       lng: shop?.lng || DEFAULT_PUNE_LOCATION.lng,
       deliveryRadiusKm: shop?.deliveryRadiusKm || 5,
@@ -457,6 +556,9 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
       closeTime: shop?.closeTime || '23:00',
       prepTimeMins: shop?.prepTimeMins || 5,
       isOpen: shop?.isOpen ?? true,
+      deliveryMode: shop?.deliveryMode || 'zingo_partner',
+      deliveryAvailable: shop?.deliveryAvailable ?? true,
+      selfDeliveryFee: shop?.selfDeliveryFee ?? 25,
     },
   });
 
@@ -467,6 +569,8 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
         description: shop.description || '',
         address: shop.address,
         area: shop.area,
+        city: shop.city || 'Pune',
+        pincode: shop.pincode || PUNE_DEFAULT_PINCODE,
         lat: shop.lat,
         lng: shop.lng,
         deliveryRadiusKm: shop.deliveryRadiusKm,
@@ -474,6 +578,9 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
         closeTime: shop.closeTime,
         prepTimeMins: shop.prepTimeMins,
         isOpen: shop.isOpen,
+        deliveryMode: shop.deliveryMode || 'zingo_partner',
+        deliveryAvailable: shop.deliveryAvailable ?? true,
+        selfDeliveryFee: shop.selfDeliveryFee ?? 25,
       });
     }
   }, [shop, form]);
@@ -489,12 +596,31 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
 
   const lat = form.watch('lat');
   const lng = form.watch('lng');
+  const selectedDeliveryMode = form.watch('deliveryMode');
 
   const onSubmit = async (values: ShopProfileValues) => {
+    if (
+      hasConflictingActiveOrders &&
+      values.deliveryMode !== (shop.deliveryMode || 'zingo_partner')
+    ) {
+      showToast(
+        'error',
+        'Fulfilment mode locked',
+        'Complete all active deliveries before switching between Store Self Delivery and ZINGO Partner.'
+      );
+      return;
+    }
+
     setSaving(true);
     try {
+      const existingPins = Array.isArray(shop.serviceablePincodes) ? shop.serviceablePincodes : [];
+      const serviceablePincodes = Array.from(
+        new Set([...existingPins, values.pincode.trim()].filter(Boolean))
+      );
+
       await updateDoc(doc(db, 'shops', shop.shopId), {
         ...values,
+        serviceablePincodes,
         updatedAt: serverTimestamp(),
       });
       showToast('success', 'Store profile saved');
@@ -507,7 +633,16 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <h1 className="font-display text-2xl font-bold text-[#172019]">Store Profile & Operating Hours</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-display text-2xl font-bold text-[#172019]">
+          Store Profile, Hours & Delivery Mode
+        </h1>
+        {shop.preciseAddressPending && (
+          <span className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+            Address Status: Locality Verified (Precise Street Address Pending)
+          </span>
+        )}
+      </div>
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 rounded-2xl border border-black/8 bg-white p-6">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -519,6 +654,14 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
             <label className="mb-1 block text-xs font-semibold">Neighborhood Area</label>
             <input {...form.register('area')} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
           </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">City</label>
+            <input {...form.register('city')} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">Primary PIN Code</label>
+            <input {...form.register('pincode')} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 font-mono text-sm" />
+          </div>
         </div>
 
         <div>
@@ -529,6 +672,79 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
         <div>
           <label className="mb-1 block text-xs font-semibold">Pickup Address</label>
           <input {...form.register('address')} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
+        </div>
+
+        <div className="rounded-2xl border border-black/10 bg-[#F8F9F5] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wide text-[#172019]">
+              Fulfilment Mode Configuration
+            </h2>
+            {hasConflictingActiveOrders && (
+              <span className="text-[11px] font-semibold text-amber-800">
+                Locked while active deliveries are in progress
+              </span>
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label
+              className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
+                selectedDeliveryMode === 'zingo_partner'
+                  ? 'border-[#16A34A] bg-white'
+                  : 'border-black/10 bg-white/60'
+              } ${hasConflictingActiveOrders ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
+            >
+              <input
+                type="radio"
+                value="zingo_partner"
+                disabled={hasConflictingActiveOrders}
+                {...form.register('deliveryMode')}
+                className="mt-0.5 accent-[#16A34A]"
+              />
+              <div>
+                <p className="font-bold text-[#172019]">Option B: ZINGO Delivery Partner</p>
+                <p className="text-neutral-500">
+                  Orders marked Ready for Pickup enter the ZINGO rider queue.
+                </p>
+              </div>
+            </label>
+
+            <label
+              className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
+                selectedDeliveryMode === 'store_self_delivery'
+                  ? 'border-[#16A34A] bg-white'
+                  : 'border-black/10 bg-white/60'
+              } ${hasConflictingActiveOrders ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
+            >
+              <input
+                type="radio"
+                value="store_self_delivery"
+                disabled={hasConflictingActiveOrders}
+                {...form.register('deliveryMode')}
+                className="mt-0.5 accent-[#16A34A]"
+              />
+              <div>
+                <p className="font-bold text-[#172019]">Option A: Store Self Delivery</p>
+                <p className="text-neutral-500">
+                  Store assigns its own runner and verifies customer OTP directly. Excluded from ZINGO rider queue.
+                </p>
+              </div>
+            </label>
+          </div>
+
+          {selectedDeliveryMode === 'store_self_delivery' && (
+            <div className="max-w-xs">
+              <label className="mb-1 block text-xs font-semibold">
+                Store Self-Delivery Fee (₹)
+              </label>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                {...form.register('selfDeliveryFee', { valueAsNumber: true })}
+                className="w-full rounded-xl border border-black/12 bg-white px-3 py-2 text-sm font-mono"
+              />
+            </div>
+          )}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-4">
@@ -550,10 +766,16 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
           </div>
         </div>
 
-        <label className="flex items-center gap-2.5 text-sm font-semibold text-[#172019]">
-          <input type="checkbox" {...form.register('isOpen')} className="h-4 w-4 accent-[#16A34A]" />
-          Store is currently Open & accepting customer orders
-        </label>
+        <div className="flex flex-wrap gap-6">
+          <label className="flex items-center gap-2.5 text-sm font-semibold text-[#172019]">
+            <input type="checkbox" {...form.register('isOpen')} className="h-4 w-4 accent-[#16A34A]" />
+            Store is currently Open & accepting orders
+          </label>
+          <label className="flex items-center gap-2.5 text-sm font-semibold text-[#172019]">
+            <input type="checkbox" {...form.register('deliveryAvailable')} className="h-4 w-4 accent-[#16A34A]" />
+            Delivery service available
+          </label>
+        </div>
 
         <div>
           <div className="mb-2 flex items-center justify-between text-xs">
@@ -591,6 +813,8 @@ export const MerchantCataloguePage: React.FC<{
   categories: Category[];
 }> = ({ shop, products, categories }) => {
   const { showToast } = useToast();
+  const location = useLocation();
+  const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const [searchTerm, setSearchTerm] = useState('');
   const [catFilter, setCatFilter] = useState('all');
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
@@ -605,10 +829,11 @@ export const MerchantCataloguePage: React.FC<{
   }
 
   const filtered = products.filter((p) => {
+    const packStr = formatProductPack(p).toLowerCase();
     const matchesSearch =
       !searchTerm ||
       p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.unit.toLowerCase().includes(searchTerm.toLowerCase());
+      packStr.includes(searchTerm.toLowerCase());
     const matchesCat = catFilter === 'all' || p.categoryId === catFilter;
     return matchesSearch && matchesCat;
   });
@@ -650,7 +875,7 @@ export const MerchantCataloguePage: React.FC<{
           <p className="text-xs text-neutral-500">{products.length} products in {shop.name}</p>
         </div>
         <Link
-          to="/merchant/products/new"
+          to={`${basePath}/products/new`}
           className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
         >
           <Plus className="h-4 w-4" />
@@ -665,7 +890,7 @@ export const MerchantCataloguePage: React.FC<{
             type="search"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search SKUs by name or unit..."
+            placeholder="Search SKUs by name or pack size..."
             className="w-full rounded-xl border border-black/10 bg-white py-2.5 pl-9 pr-3 text-sm"
           />
         </div>
@@ -688,7 +913,7 @@ export const MerchantCataloguePage: React.FC<{
           title="No matching products"
           description="Add fresh items or adjust your category filter."
           action={
-            <Link to="/merchant/products/new" className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white">
+            <Link to={`${basePath}/products/new`} className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white">
               Add First Product
             </Link>
           }
@@ -703,7 +928,7 @@ export const MerchantCataloguePage: React.FC<{
                   <div className="min-w-0">
                     <p className="truncate font-display text-sm font-bold text-[#172019]">{prod.name}</p>
                     <p className="text-xs text-neutral-500">
-                      {prod.unit} · {prod.categoryName || 'General'} ·{' '}
+                      {formatProductPack(prod)} · {prod.categoryName || 'General'} ·{' '}
                       <span className="font-mono font-semibold text-[#172019]">
                         {formatCurrency(prod.sellingPrice)}
                       </span>{' '}
@@ -755,7 +980,7 @@ export const MerchantCataloguePage: React.FC<{
                   </button>
 
                   <Link
-                    to={`/merchant/products/${prod.productId}/edit`}
+                    to={`${basePath}/products/${prod.productId}/edit`}
                     className="rounded-xl border border-black/10 px-3 py-1.5 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
                   >
                     Edit
@@ -799,28 +1024,72 @@ export const MerchantCataloguePage: React.FC<{
 };
 
 export const MerchantProductFormPage: React.FC<{
+  merchant?: MerchantProfile | null;
   shop: Shop | null;
   products: Product[];
   categories: Category[];
-}> = ({ shop, products, categories }) => {
+  allCategories?: Category[];
+  categoryRequests?: CategoryRequest[];
+  isSubscriptionExpired?: boolean;
+}> = ({
+  merchant,
+  shop,
+  products,
+  categories,
+  allCategories = [],
+  categoryRequests = [],
+  isSubscriptionExpired = false,
+}) => {
   const { productId } = useParams<{ productId: string }>();
+  const location = useLocation();
+  const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
   const [saving, setSaving] = useState(false);
 
   const existing = productId ? products.find((p) => p.productId === productId) : undefined;
+  const draftId = useMemo(
+    () => existing?.productId || `prd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    [existing?.productId]
+  );
+
+  const initialPack = useMemo(() => {
+    if (existing?.unit || existing?.packSize) {
+      return parseLegacyPackUnit(existing.unit, existing.packSize, existing.customUnitLabel);
+    }
+    return {
+      packSizeChoice: 'custom' as const,
+      customPackSize: 500,
+      unitChoice: 'gms' as const,
+      customUnitLabel: undefined,
+    };
+  }, [existing]);
+
+  const [galleryUrls, setGalleryUrls] = useState<string[]>(existing?.galleryImages || []);
+
+  // Category Request modal state
+  const [showCatRequest, setShowCatRequest] = useState(false);
+  const [reqName, setReqName] = useState('');
+  const [reqParentId, setReqParentId] = useState('');
+  const [reqDesc, setReqDesc] = useState('');
+  const [reqNotes, setReqNotes] = useState('');
+  const [requestingCat, setRequestingCat] = useState(false);
 
   const form = useForm<ProductFormValues>({
     resolver: zodResolver(productFormSchema),
     defaultValues: {
       name: existing?.name || '',
       description: existing?.description || '',
-      categoryId: existing?.categoryId || categories[0]?.categoryId || 'cat_produce',
-      imageUrl: existing?.imageUrl || PRESET_IMAGES[0].url,
+      categoryId: existing?.categoryId || categories[0]?.categoryId || '',
+      imageUrl: existing?.imageUrl || PRODUCT_PRESET_IMAGES[0].url,
+      imageSourceType: existing?.imageSourceType || 'preset',
       sellingPrice: existing?.sellingPrice || 45,
       mrp: existing?.mrp || 55,
-      unit: existing?.unit || '500 g',
+      packSizeChoice: initialPack.packSizeChoice,
+      customPackSize: initialPack.customPackSize,
+      unitChoice: initialPack.unitChoice,
+      customUnitLabel: initialPack.customUnitLabel || '',
       stockQuantity: existing?.stockQuantity ?? 20,
       isAvailable: existing?.isAvailable ?? true,
       dietaryType: existing?.dietaryType || 'veg',
@@ -832,14 +1101,20 @@ export const MerchantProductFormPage: React.FC<{
 
   useEffect(() => {
     if (existing) {
+      const parsed = parseLegacyPackUnit(existing.unit, existing.packSize, existing.customUnitLabel);
+      setGalleryUrls(existing.galleryImages || []);
       form.reset({
         name: existing.name,
         description: existing.description || '',
         categoryId: existing.categoryId,
-        imageUrl: existing.imageUrl || PRESET_IMAGES[0].url,
+        imageUrl: existing.imageUrl || PRODUCT_PRESET_IMAGES[0].url,
+        imageSourceType: existing.imageSourceType || 'preset',
         sellingPrice: existing.sellingPrice,
         mrp: existing.mrp,
-        unit: existing.unit,
+        packSizeChoice: parsed.packSizeChoice,
+        customPackSize: parsed.customPackSize,
+        unitChoice: parsed.unitChoice,
+        customUnitLabel: parsed.customUnitLabel || '',
         stockQuantity: existing.stockQuantity,
         isAvailable: existing.isAvailable,
         dietaryType: existing.dietaryType,
@@ -847,18 +1122,98 @@ export const MerchantProductFormPage: React.FC<{
         isPopular: Boolean(existing.isPopular),
         isBestSeller: Boolean(existing.isBestSeller),
       });
+    } else if (categories.length > 0 && !form.getValues('categoryId')) {
+      form.setValue('categoryId', categories[0].categoryId);
     }
-  }, [existing, form]);
+  }, [existing, categories, form]);
 
   if (!shop || !user) {
     return <EmptyState title="Store required" description="Please set up your store first." />;
   }
 
+  const watchedPackSizeChoice = form.watch('packSizeChoice');
+  const watchedCustomPackSize = form.watch('customPackSize');
+  const watchedUnitChoice = form.watch('unitChoice');
+  const watchedCustomUnit = form.watch('customUnitLabel');
+
+  const handleRequestCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const combinedDesc = [reqDesc.trim(), reqNotes.trim()].filter(Boolean).join(' · ');
+    const parsed = categoryRequestSchema.safeParse({
+      requestedName: reqName,
+      suggestedParentCategoryId: reqParentId || undefined,
+      description: combinedDesc || undefined,
+    });
+    if (!parsed.success) {
+      showToast('error', 'Invalid request', parsed.error.issues[0]?.message || 'Check category name.');
+      return;
+    }
+
+    const normalized = parsed.data.requestedName.trim().toLowerCase();
+    const dupCat = [...categories, ...allCategories].some(
+      (c) => c.name.trim().toLowerCase() === normalized
+    );
+    const dupReq = categoryRequests.some(
+      (r) => r.requestedName.trim().toLowerCase() === normalized && r.status === 'pending'
+    );
+    if (dupCat || dupReq) {
+      showToast('error', 'Duplicate category', 'A category or pending request with this name already exists.');
+      return;
+    }
+
+    setRequestingCat(true);
+    try {
+      const requestId = createId('catreq');
+      const parent = allCategories.find((c) => c.categoryId === parsed.data.suggestedParentCategoryId);
+      await setDoc(doc(db, 'categoryRequests', requestId), {
+        requestId,
+        merchantId: shop.merchantId,
+        merchantOwnerId: user.uid,
+        merchantName: merchant?.businessName || shop.name,
+        shopId: shop.shopId,
+        requestedName: parsed.data.requestedName.trim(),
+        ...(parent ? { suggestedParentCategoryId: parent.categoryId } : {}),
+        ...(parsed.data.description ? { description: parsed.data.description } : {}),
+        status: 'pending',
+        visibility: 'selected_merchants',
+        allowedMerchantIds: [shop.merchantId],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('success', 'Category request submitted', 'Super Admin will review and approve it.');
+      setReqName('');
+      setReqParentId('');
+      setReqDesc('');
+      setReqNotes('');
+      setShowCatRequest(false);
+    } catch (err) {
+      showToast('error', 'Request failed', err instanceof Error ? err.message : 'Unable to submit request.');
+    } finally {
+      setRequestingCat(false);
+    }
+  };
+
   const onSubmit = async (values: ProductFormValues) => {
+    if (isSubscriptionExpired) {
+      showToast('error', 'Subscription expired', 'Renew your plan to publish or update catalogue items.');
+      return;
+    }
+
+    const authorizedCat = categories.find((c) => c.categoryId === values.categoryId);
+    if (!authorizedCat) {
+      showToast('error', 'Unauthorized category', 'Select an approved category assigned to your store.');
+      return;
+    }
+
     setSaving(true);
     try {
-      const id = existing?.productId || `prd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-      const cat = categories.find((c) => c.categoryId === values.categoryId);
+      const packFields = buildProductPackFields({
+        packSizeChoice: values.packSizeChoice,
+        customPackSize: values.customPackSize,
+        unitChoice: values.unitChoice,
+        customUnitLabel: values.customUnitLabel,
+      });
+
       const discountPercent =
         values.mrp > values.sellingPrice
           ? Math.round(((values.mrp - values.sellingPrice) / values.mrp) * 100)
@@ -869,23 +1224,36 @@ export const MerchantProductFormPage: React.FC<{
         .filter(Boolean)
         .slice(0, 15);
       if (keywords.length === 0) {
-        keywords.push(values.name.toLowerCase(), (cat?.name || '').toLowerCase());
+        keywords.push(values.name.toLowerCase(), authorizedCat.name.toLowerCase());
       }
 
+      const resolvedImageUrl = values.imageUrl || PRODUCT_PRESET_IMAGES[0].url;
+      const resolvedSourceType = resolvedImageUrl.startsWith('/products/')
+        ? 'preset'
+        : resolvedImageUrl.includes('firebasestorage')
+        ? 'upload'
+        : 'url';
+
+      const cleanGallery = Array.from(
+        new Set([resolvedImageUrl, ...galleryUrls].filter(Boolean))
+      ).slice(0, 6);
+
       const savedProduct: Product = {
-        productId: id,
+        productId: draftId,
         shopId: shop.shopId,
         merchantId: shop.merchantId,
         ownerId: user.uid,
         categoryId: values.categoryId,
-        categoryName: cat?.name || existing?.categoryName || 'General',
+        categoryName: authorizedCat.name,
         name: values.name,
         description: values.description || '',
-        imageUrl: values.imageUrl || PRESET_IMAGES[0].url,
+        imageUrl: resolvedImageUrl,
+        imageSourceType: resolvedSourceType,
+        galleryImages: cleanGallery,
         sellingPrice: values.sellingPrice,
         mrp: values.mrp,
         discountPercent,
-        unit: values.unit,
+        ...packFields,
         stockQuantity: values.stockQuantity,
         isAvailable: values.isAvailable,
         dietaryType: values.dietaryType,
@@ -897,16 +1265,18 @@ export const MerchantProductFormPage: React.FC<{
       };
 
       if (existing) {
-        await updateDoc(doc(db, 'products', id), {
+        await updateDoc(doc(db, 'products', draftId), {
           categoryId: values.categoryId,
-          categoryName: savedProduct.categoryName,
+          categoryName: authorizedCat.name,
           name: values.name,
           description: values.description || '',
-          imageUrl: savedProduct.imageUrl,
+          imageUrl: resolvedImageUrl,
+          imageSourceType: resolvedSourceType,
+          galleryImages: cleanGallery,
           sellingPrice: values.sellingPrice,
           mrp: values.mrp,
           discountPercent,
-          unit: values.unit,
+          ...packFields,
           stockQuantity: values.stockQuantity,
           isAvailable: values.isAvailable,
           dietaryType: values.dietaryType,
@@ -922,11 +1292,11 @@ export const MerchantProductFormPage: React.FC<{
             shop,
           });
         } else if (isLowStockQuantity(existing.stockQuantity)) {
-          await resolveLowStockRefillAlerts(id, values.stockQuantity);
+          await resolveLowStockRefillAlerts(draftId, values.stockQuantity);
         }
         showToast('success', 'Product updated');
       } else {
-        await setDoc(doc(db, 'products', id), {
+        await setDoc(doc(db, 'products', draftId), {
           ...savedProduct,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -940,7 +1310,7 @@ export const MerchantProductFormPage: React.FC<{
         }
         showToast('success', 'Product added to catalogue');
       }
-      navigate('/merchant/products');
+      navigate(`${basePath}/products`);
     } catch (err) {
       showToast('error', 'Save failed', err instanceof Error ? err.message : 'Unable to save product.');
     } finally {
@@ -948,18 +1318,116 @@ export const MerchantProductFormPage: React.FC<{
     }
   };
 
+  const formattedPreview = buildProductPackFields({
+    packSizeChoice: watchedPackSizeChoice || '1',
+    customPackSize: watchedCustomPackSize,
+    unitChoice: watchedUnitChoice || 'gms',
+    customUnitLabel: watchedCustomUnit,
+  }).unit;
+
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
-      <Link to="/merchant/products" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+    <div className="mx-auto max-w-3xl space-y-5">
+      <Link to={`${basePath}/products`} className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
         <ArrowLeft className="h-3.5 w-3.5" />
         Back to Catalogue
       </Link>
 
-      <h1 className="font-display text-2xl font-bold text-[#172019]">
-        {existing ? `Edit ${existing.name}` : 'Add New Product'}
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-bold text-[#172019]">
+          {existing ? `Edit ${existing.name}` : 'Add New Product'}
+        </h1>
+        <button
+          type="button"
+          onClick={() => setShowCatRequest((v) => !v)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-bold text-[#172019] hover:bg-neutral-50"
+        >
+          <FolderPlus className="h-4 w-4 text-[#16A34A]" />
+          {showCatRequest ? 'Close Category Request' : '+ Request New Category'}
+        </button>
+      </div>
 
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 rounded-2xl border border-black/8 bg-white p-6">
+      {showCatRequest && (
+        <form onSubmit={handleRequestCategory} className="space-y-3 rounded-2xl border border-[#16A34A]/30 bg-white p-5">
+          <h2 className="font-display text-sm font-bold text-[#172019]">
+            Request a New Category for Admin Approval
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Requested Category Name</label>
+              <input
+                type="text"
+                required
+                value={reqName}
+                onChange={(e) => setReqName(e.target.value)}
+                placeholder="e.g., Notebooks & Registers"
+                className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Parent Category (Optional)</label>
+              <select
+                value={reqParentId}
+                onChange={(e) => setReqParentId(e.target.value)}
+                className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+              >
+                <option value="">None (Top-level)</option>
+                {allCategories.map((c) => (
+                  <option key={c.categoryId} value={c.categoryId}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <input
+              type="text"
+              value={reqDesc}
+              onChange={(e) => setReqDesc(e.target.value)}
+              placeholder="Short description (optional)"
+              className="w-full rounded-xl border border-black/12 px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              value={reqNotes}
+              onChange={(e) => setReqNotes(e.target.value)}
+              placeholder="Why your store needs this category (optional)"
+              className="w-full rounded-xl border border-black/12 px-3 py-2 text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={requestingCat}
+            className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+          >
+            {requestingCat ? 'Submitting...' : 'Submit Category Request'}
+          </button>
+
+          {categoryRequests.length > 0 && (
+            <div className="border-t border-black/8 pt-3 text-xs">
+              <p className="font-semibold text-neutral-500">Your Recent Category Requests:</p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {categoryRequests.slice(0, 5).map((r) => (
+                  <span
+                    key={r.requestId}
+                    className={`rounded-lg px-2.5 py-1 font-semibold ${
+                      r.status === 'approved'
+                        ? 'bg-[#16A34A]/10 text-[#16A34A]'
+                        : r.status === 'rejected'
+                        ? 'bg-red-50 text-red-600'
+                        : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {r.requestedName} ({r.status})
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </form>
+      )}
+
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 rounded-2xl border border-black/8 bg-white p-6">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-semibold">Product Name</label>
@@ -969,10 +1437,10 @@ export const MerchantProductFormPage: React.FC<{
             )}
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold">Category</label>
+            <label className="mb-1 block text-xs font-semibold">Approved Category</label>
             <select {...form.register('categoryId')} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm">
               {categories.length === 0 ? (
-                <option value="cat_produce">Fruits & Veg</option>
+                <option value="">No authorized categories yet</option>
               ) : (
                 categories.map((c) => (
                   <option key={c.categoryId} value={c.categoryId}>
@@ -981,6 +1449,9 @@ export const MerchantProductFormPage: React.FC<{
                 ))
               )}
             </select>
+            {form.formState.errors.categoryId && (
+              <p className="mt-1 text-xs text-red-600">{form.formState.errors.categoryId.message}</p>
+            )}
           </div>
         </div>
 
@@ -989,7 +1460,7 @@ export const MerchantProductFormPage: React.FC<{
           <textarea {...form.register('description')} rows={2} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-semibold">Selling Price (₹)</label>
             <input type="number" step="0.5" {...form.register('sellingPrice', { valueAsNumber: true })} className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm" />
@@ -1002,12 +1473,94 @@ export const MerchantProductFormPage: React.FC<{
             )}
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold">Pack / Unit</label>
-            <input {...form.register('unit')} placeholder="500 g, 1 L" className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm" />
-          </div>
-          <div>
             <label className="mb-1 block text-xs font-semibold">Stock Qty</label>
             <input type="number" {...form.register('stockQuantity', { valueAsNumber: true })} className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm" />
+          </div>
+        </div>
+
+        {/* Separated Field A: Pack Size & Field B: Measurement Unit */}
+        <div className="grid gap-4 rounded-2xl border border-black/10 bg-[#F8F9F5] p-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-[#172019]">
+              Field A · Pack Size
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {PACK_SIZE_PRESETS.map((preset) => {
+                const active = watchedPackSizeChoice === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      form.setValue('packSizeChoice', preset, { shouldValidate: true });
+                      if (preset !== 'custom') {
+                        form.setValue('customPackSize', undefined, { shouldValidate: true });
+                      }
+                    }}
+                    className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold ${
+                      active ? 'bg-[#172019] text-white' : 'border border-black/12 bg-white text-[#172019]'
+                    }`}
+                  >
+                    {preset === 'custom' ? 'Custom' : preset}
+                  </button>
+                );
+              })}
+            </div>
+            {watchedPackSizeChoice === 'custom' && (
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                {...form.register('customPackSize', { valueAsNumber: true })}
+                placeholder="Enter custom numeric pack size (e.g. 500)"
+                className="mt-2 w-full rounded-xl border border-black/12 bg-white px-3 py-2 font-mono text-sm"
+              />
+            )}
+            {form.formState.errors.customPackSize && (
+              <p className="mt-1 text-xs text-red-600">{form.formState.errors.customPackSize.message}</p>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-[#172019]">
+              Field B · Measurement Unit
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {UNIT_PRESETS.map((u) => {
+                const active = watchedUnitChoice === u;
+                return (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => {
+                      form.setValue('unitChoice', u, { shouldValidate: true });
+                      if (u !== 'custom') {
+                        form.setValue('customUnitLabel', '');
+                      }
+                    }}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                      active ? 'bg-[#16A34A] text-white' : 'border border-black/12 bg-white text-[#172019]'
+                    }`}
+                  >
+                    {u === 'custom' ? 'Custom' : u}
+                  </button>
+                );
+              })}
+            </div>
+            {watchedUnitChoice === 'custom' && (
+              <input
+                type="text"
+                {...form.register('customUnitLabel')}
+                placeholder="e.g., pcs, pack, box, bottle, dozen"
+                className="mt-2 w-full rounded-xl border border-black/12 bg-white px-3 py-2 text-sm"
+              />
+            )}
+            {form.formState.errors.customUnitLabel && (
+              <p className="mt-1 text-xs text-red-600">{form.formState.errors.customUnitLabel.message}</p>
+            )}
+            <p className="mt-2 text-[11px] text-neutral-500">
+              Customer display preview: <strong className="text-[#172019]">{formattedPreview}</strong>
+            </p>
           </div>
         </div>
 
@@ -1017,24 +1570,27 @@ export const MerchantProductFormPage: React.FC<{
             <select {...form.register('dietaryType')} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm">
               <option value="veg">Vegetarian</option>
               <option value="non_veg">Non-Vegetarian</option>
-              <option value="na">Non-Food / N/A</option>
+              <option value="na">Non-Food / Stationery / N/A</option>
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold">Image Preset or URL</label>
-            <select
-              value={form.watch('imageUrl')}
-              onChange={(e) => form.setValue('imageUrl', e.target.value)}
+            <label className="mb-1 block text-xs font-semibold">Search Keywords (Comma-separated)</label>
+            <input
+              {...form.register('searchKeywordsText')}
+              placeholder="e.g., tomato, fresh, vegetable"
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
-            >
-              {PRESET_IMAGES.map((img) => (
-                <option key={img.url} value={img.url}>
-                  {img.label}
-                </option>
-              ))}
-            </select>
+            />
           </div>
         </div>
+
+        <ProductImageSelector
+          merchantId={shop.merchantId}
+          productId={draftId}
+          primaryUrl={form.watch('imageUrl') || PRODUCT_PRESET_IMAGES[0].url}
+          galleryUrls={galleryUrls}
+          onChangePrimary={(url) => form.setValue('imageUrl', url)}
+          onChangeGallery={setGalleryUrls}
+        />
 
         <div className="flex flex-wrap gap-5 pt-1 text-xs font-semibold">
           <label className="flex items-center gap-2">
@@ -1053,7 +1609,7 @@ export const MerchantProductFormPage: React.FC<{
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || isSubscriptionExpired || categories.length === 0}
           className="rounded-xl bg-[#16A34A] px-6 py-3 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
         >
           {saving ? 'Saving...' : existing ? 'Update Product' : 'Publish Product'}

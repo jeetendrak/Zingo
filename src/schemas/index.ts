@@ -22,6 +22,9 @@ export const merchantRegisterSchema = z.object({
   shopName: z.string().trim().min(2, 'Store name is required').max(120),
   shopAddress: z.string().trim().min(5, 'Store address is required').max(300),
   shopArea: z.string().trim().min(2, 'Area is required').max(100),
+  shopCity: z.string().trim().min(2, 'City is required').max(80),
+  shopPincode: z.string().trim().min(4, 'PIN code is required').max(12),
+  deliveryMode: z.enum(['zingo_partner', 'store_self_delivery']),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
 });
@@ -34,37 +37,71 @@ export const deliveryRegisterSchema = z.object({
   licenseNumber: z.string().trim().max(40).optional(),
 });
 
-export const productFormSchema = z.object({
-  name: z.string().trim().min(2, 'Product name is required').max(140),
-  description: z.string().trim().max(600).optional(),
-  categoryId: z.string().min(1, 'Category is required').max(128),
-  imageUrl: z.string().trim().max(500).optional(),
-  sellingPrice: z.number().positive('Price must be greater than 0'),
-  mrp: z.number().positive('MRP must be greater than 0'),
-  unit: z.string().trim().min(1, 'Unit is required (e.g., 500 g, 1 L)').max(40),
-  stockQuantity: z.number().int().min(0, 'Stock cannot be negative'),
-  isAvailable: z.boolean(),
-  dietaryType: z.enum(['veg', 'non_veg', 'na']),
-  searchKeywordsText: z.string().max(300).optional(),
-  isPopular: z.boolean(),
-  isBestSeller: z.boolean(),
-}).refine((val) => val.mrp >= val.sellingPrice, {
-  message: 'MRP must be greater than or equal to selling price',
-  path: ['mrp'],
-});
+export const productFormSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Product name is required').max(140),
+    description: z.string().trim().max(600).optional(),
+    categoryId: z.string().min(1, 'Category is required').max(128),
+    imageUrl: z.string().trim().max(1000).optional(),
+    imageSourceType: z.enum(['preset', 'upload', 'url']).optional(),
+    sellingPrice: z.number().positive('Price must be greater than 0'),
+    mrp: z.number().positive('MRP must be greater than 0'),
+    packSizeChoice: z.enum(['1', '25', '50', '100', 'custom']),
+    customPackSize: z.number().positive('Custom pack size must be greater than 0').optional(),
+    unitChoice: z.enum(['mg', 'gms', 'kg', 'Ml', 'Ltr', 'custom']),
+    customUnitLabel: z.string().trim().max(32).optional(),
+    stockQuantity: z.number().int().min(0, 'Stock cannot be negative'),
+    isAvailable: z.boolean(),
+    dietaryType: z.enum(['veg', 'non_veg', 'na']),
+    searchKeywordsText: z.string().max(300).optional(),
+    isPopular: z.boolean(),
+    isBestSeller: z.boolean(),
+  })
+  .refine((val) => val.mrp >= val.sellingPrice, {
+    message: 'MRP must be greater than or equal to selling price',
+    path: ['mrp'],
+  })
+  .refine(
+    (val) =>
+      val.packSizeChoice !== 'custom' ||
+      (typeof val.customPackSize === 'number' && Number.isFinite(val.customPackSize) && val.customPackSize > 0),
+    {
+      message: 'Enter a valid numeric custom pack size greater than 0',
+      path: ['customPackSize'],
+    }
+  )
+  .refine(
+    (val) => val.unitChoice !== 'custom' || Boolean(val.customUnitLabel && val.customUnitLabel.trim().length > 0),
+    {
+      message: 'Enter a custom measurement unit label',
+      path: ['customUnitLabel'],
+    }
+  );
 
 export const shopProfileSchema = z.object({
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).optional(),
   address: z.string().trim().min(3).max(300),
   area: z.string().trim().min(2).max(100),
+  city: z.string().trim().min(2).max(80),
+  pincode: z.string().trim().min(4).max(12),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   deliveryRadiusKm: z.number().min(0.5).max(50),
+  deliveryMode: z.enum(['zingo_partner', 'store_self_delivery']),
+  deliveryAvailable: z.boolean(),
+  selfDeliveryFee: z.number().min(0).max(200),
   openTime: z.string().trim().min(3).max(10),
   closeTime: z.string().trim().min(3).max(10),
   prepTimeMins: z.number().int().min(1).max(120),
   isOpen: z.boolean(),
+});
+
+export const categoryRequestSchema = z.object({
+  requestedName: z.string().trim().min(2, 'Category name is required').max(80),
+  description: z.string().trim().max(240).optional(),
+  suggestedParentCategoryId: z.string().trim().max(128).optional(),
+  iconName: z.string().trim().max(50).optional(),
 });
 
 export const couponSchema = z.object({
@@ -95,6 +132,8 @@ export const platformSettingsSchema = z.object({
   commissionPercent: z.number().min(0).max(50),
   partnerBaseEarning: z.number().min(0),
   minOrderValue: z.number().min(0),
+  monthlySubscriptionPrice: z.number().min(0).max(10000).optional(),
+  trialDurationDays: z.number().int().min(1).max(90).optional(),
   announcementBanner: z.string().trim().max(300).optional(),
 });
 
@@ -107,6 +146,7 @@ export type MerchantRegisterValues = z.infer<typeof merchantRegisterSchema>;
 export type DeliveryRegisterValues = z.infer<typeof deliveryRegisterSchema>;
 export type ProductFormValues = z.infer<typeof productFormSchema>;
 export type ShopProfileValues = z.infer<typeof shopProfileSchema>;
+export type CategoryRequestFormValues = z.infer<typeof categoryRequestSchema>;
 export type CouponFormValues = z.infer<typeof couponSchema>;
 export type ServiceAreaFormValues = z.infer<typeof serviceAreaSchema>;
 export type PlatformSettingsValues = z.infer<typeof platformSettingsSchema>;

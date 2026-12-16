@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { DEFAULT_PLATFORM_SETTINGS, fetchPlatformSettings } from '../lib/firestore';
+import { isShopSubscriptionExpired, toTimestampMillis } from '../utils/locationFilter';
 import { useAuth } from '../contexts/AuthContext';
-import type { Category, MerchantProfile, Order, Product, Shop } from '../types';
-
-function toMillis(ts: unknown): number {
-  if (!ts) return 0;
-  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
-    return (ts as { toMillis: () => number }).toMillis();
-  }
-  return 0;
-}
+import type {
+  Category,
+  CategoryRequest,
+  MerchantProfile,
+  MerchantSubscription,
+  Order,
+  PlatformSettings,
+  Product,
+  Shop,
+} from '../types';
 
 export function useMerchantPortal() {
   const { user } = useAuth();
@@ -20,18 +23,26 @@ export function useMerchantPortal() {
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoryRequests, setCategoryRequests] = useState<CategoryRequest[]>([]);
+  const [subscriptions, setSubscriptions] = useState<MerchantSubscription[]>([]);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
+    DEFAULT_PLATFORM_SETTINGS
+  );
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    getDocs(query(collection(db, 'categories'), where('isActive', '==', true)))
-      .then((snap) => {
+    fetchPlatformSettings().then(setPlatformSettings).catch(() => {});
+    return onSnapshot(
+      query(collection(db, 'categories'), where('isActive', '==', true)),
+      (snap) => {
         setCategories(
           snap.docs
             .map((d) => d.data() as Category)
             .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         );
-      })
-      .catch(() => setCategories([]));
+      },
+      () => setCategories([])
+    );
   }, []);
 
   useEffect(() => {
@@ -50,7 +61,12 @@ export function useMerchantPortal() {
       query(collection(db, 'merchants'), where('ownerId', '==', user.uid)),
       (snap) => {
         const list = snap.docs.map((d) => d.data() as MerchantProfile);
-        setMerchant(list[0] || null);
+        const preferred =
+          list.find((m) => m.approvalStatus === 'approved' && !m.isDemo) ||
+          list.find((m) => m.approvalStatus === 'approved') ||
+          list[0] ||
+          null;
+        setMerchant(preferred);
         gotMerchant = true;
         checkDone();
       },
@@ -65,7 +81,9 @@ export function useMerchantPortal() {
       (snap) => {
         const list = snap.docs.map((d) => d.data() as Shop);
         setShops(list);
-        setSelectedShopId((prev) => (prev && list.some((s) => s.shopId === prev) ? prev : list[0]?.shopId || ''));
+        setSelectedShopId((prev) =>
+          prev && list.some((s) => s.shopId === prev) ? prev : list[0]?.shopId || ''
+        );
         gotShops = true;
         checkDone();
       },
@@ -87,9 +105,31 @@ export function useMerchantPortal() {
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as Order)
-          .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          .sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
         setOrders(list);
       }
+    );
+
+    const unsubCatReq = onSnapshot(
+      query(collection(db, 'categoryRequests'), where('merchantOwnerId', '==', user.uid)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as CategoryRequest)
+          .sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
+        setCategoryRequests(list);
+      },
+      () => setCategoryRequests([])
+    );
+
+    const unsubSubs = onSnapshot(
+      query(collection(db, 'merchantSubscriptions'), where('merchantOwnerId', '==', user.uid)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as MerchantSubscription)
+          .sort((a, b) => toTimestampMillis(b.createdAt) - toTimestampMillis(a.createdAt));
+        setSubscriptions(list);
+      },
+      () => setSubscriptions([])
     );
 
     return () => {
@@ -97,6 +137,8 @@ export function useMerchantPortal() {
       unsubShops();
       unsubProducts();
       unsubOrders();
+      unsubCatReq();
+      unsubSubs();
     };
   }, [user]);
 
@@ -115,6 +157,27 @@ export function useMerchantPortal() {
     [orders, activeShop, shops.length]
   );
 
+  const authorizedCategories = useMemo(() => {
+    const merchantId = merchant?.merchantId || activeShop?.merchantId || '';
+    return categories.filter((c) => {
+      if (c.visibility !== 'selected_merchants') return true;
+      return Boolean(merchantId && Array.isArray(c.allowedMerchantIds) && c.allowedMerchantIds.includes(merchantId));
+    });
+  }, [categories, merchant?.merchantId, activeShop?.merchantId]);
+
+  const isSubscriptionExpired = useMemo(
+    () => isShopSubscriptionExpired(activeShop),
+    [activeShop]
+  );
+
+  const trialDaysRemaining = useMemo(() => {
+    const endMs =
+      toTimestampMillis(activeShop?.trialEndAt) || toTimestampMillis(merchant?.trialEndAt);
+    if (!endMs) return null;
+    const diff = endMs - Date.now();
+    return Math.max(0, Math.ceil(diff / (24 * 60 * 60 * 1000)));
+  }, [activeShop?.trialEndAt, merchant?.trialEndAt]);
+
   return {
     merchant,
     shops,
@@ -126,6 +189,12 @@ export function useMerchantPortal() {
     orders: shopOrders,
     allOrders: orders,
     categories,
+    authorizedCategories,
+    categoryRequests,
+    subscriptions,
+    platformSettings,
+    isSubscriptionExpired,
+    trialDaysRemaining,
     loading,
   };
 }

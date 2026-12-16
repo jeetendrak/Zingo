@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
+import { AuthScreen } from './components/common/AuthScreen';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
 import { CartProvider } from './contexts/CartContext';
@@ -51,6 +52,7 @@ import {
   MerchantOrderDetailsPage,
   MerchantOrdersPage,
   MerchantSettingsPage,
+  MerchantSubscriptionPage,
 } from './pages/merchant/MerchantOrderAnalyticsPages';
 
 // Delivery Partner Portal
@@ -86,6 +88,12 @@ import {
   AdminPlatformConfigPage,
   AdminServiceAreasPage,
 } from './pages/admin/AdminConfigPages';
+import {
+  AdminCategoryRequestsPage,
+  AdminDemoManagementPage,
+  AdminPaymentSettingsPage,
+  AdminSettlementsPage,
+} from './pages/admin/AdminEnhancementPages';
 
 const CustomerPortalRoutes: React.FC = () => (
   <CustomerLayout>
@@ -117,6 +125,14 @@ const CustomerPortalRoutes: React.FC = () => (
       />
       <Route
         path="orders/confirmed/:orderId"
+        element={
+          <ProtectedRoute>
+            <CustomerOrderConfirmationPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="orders/:orderId/confirmation"
         element={
           <ProtectedRoute>
             <CustomerOrderConfirmationPage />
@@ -176,7 +192,9 @@ const CustomerPortalRoutes: React.FC = () => (
   </CustomerLayout>
 );
 
-const MerchantPortalRoutes: React.FC = () => {
+const MerchantPortalRoutes: React.FC<{ basePath?: '/merchant' | '/store' }> = ({
+  basePath = '/merchant',
+}) => {
   const {
     merchant,
     shops,
@@ -186,6 +204,12 @@ const MerchantPortalRoutes: React.FC = () => {
     products,
     orders,
     categories,
+    authorizedCategories,
+    categoryRequests,
+    subscriptions,
+    platformSettings,
+    isSubscriptionExpired,
+    trialDaysRemaining,
     loading,
   } = useMerchantPortal();
 
@@ -196,6 +220,8 @@ const MerchantPortalRoutes: React.FC = () => {
       selectedShopId={selectedShopId}
       onSelectShop={setSelectedShopId}
       orders={orders}
+      isSubscriptionExpired={isSubscriptionExpired}
+      trialDaysRemaining={trialDaysRemaining}
     >
       <Routes>
         <Route
@@ -206,29 +232,85 @@ const MerchantPortalRoutes: React.FC = () => {
               shop={activeShop}
               products={products}
               orders={orders}
+              isSubscriptionExpired={isSubscriptionExpired}
+              trialDaysRemaining={trialDaysRemaining}
               loading={loading}
             />
           }
         />
-        <Route path="store" element={<MerchantStoreProfilePage shop={activeShop} />} />
+        <Route
+          path="store"
+          element={<MerchantStoreProfilePage shop={activeShop} orders={orders} />}
+        />
         <Route
           path="products"
-          element={<MerchantCataloguePage shop={activeShop} products={products} categories={categories} />}
+          element={
+            <MerchantCataloguePage
+              shop={activeShop}
+              products={products}
+              categories={authorizedCategories}
+            />
+          }
         />
         <Route
           path="products/new"
-          element={<MerchantProductFormPage shop={activeShop} products={products} categories={categories} />}
+          element={
+            <MerchantProductFormPage
+              merchant={merchant}
+              shop={activeShop}
+              products={products}
+              categories={authorizedCategories}
+              allCategories={categories}
+              categoryRequests={categoryRequests}
+              isSubscriptionExpired={isSubscriptionExpired}
+            />
+          }
         />
         <Route
           path="products/:productId/edit"
-          element={<MerchantProductFormPage shop={activeShop} products={products} categories={categories} />}
+          element={
+            <MerchantProductFormPage
+              merchant={merchant}
+              shop={activeShop}
+              products={products}
+              categories={authorizedCategories}
+              allCategories={categories}
+              categoryRequests={categoryRequests}
+              isSubscriptionExpired={isSubscriptionExpired}
+            />
+          }
         />
         <Route path="orders" element={<MerchantOrdersPage orders={orders} />} />
-        <Route path="orders/:orderId" element={<MerchantOrderDetailsPage orders={orders} />} />
-        <Route path="analytics" element={<MerchantAnalyticsPage orders={orders} products={products} />} />
+        <Route
+          path="orders/:orderId"
+          element={
+            <MerchantOrderDetailsPage
+              orders={orders}
+              isSubscriptionExpired={isSubscriptionExpired}
+            />
+          }
+        />
+        <Route
+          path="analytics"
+          element={<MerchantAnalyticsPage orders={orders} products={products} />}
+        />
+        <Route
+          path="subscription"
+          element={
+            <MerchantSubscriptionPage
+              merchant={merchant}
+              shop={activeShop}
+              orders={orders}
+              subscriptions={subscriptions}
+              platformSettings={platformSettings}
+              isSubscriptionExpired={isSubscriptionExpired}
+              trialDaysRemaining={trialDaysRemaining}
+            />
+          }
+        />
         <Route path="alerts" element={<AlertsCenterPage portal="merchant" />} />
         <Route path="settings" element={<MerchantSettingsPage merchant={merchant} />} />
-        <Route path="*" element={<Navigate to="/merchant" replace />} />
+        <Route path="*" element={<Navigate to={basePath} replace />} />
       </Routes>
     </MerchantLayout>
   );
@@ -301,16 +383,27 @@ const AdminPortalRoutes: React.FC = () => {
     partners,
     shops,
     categories,
+    categoryRequests,
     products,
     coupons,
     serviceAreas,
+    merchantSubscriptions,
+    financialLedger,
     auditLogs,
     settings,
     loading,
   } = useAdminPortal();
 
+  const pendingCatReq = categoryRequests.filter((r) => r.status === 'pending').length;
+  const pendingSubCount = merchantSubscriptions.filter(
+    (s) => s.status === 'pending_verification'
+  ).length;
+
   return (
-    <AdminLayout>
+    <AdminLayout
+      pendingCategoryRequests={pendingCatReq}
+      pendingSubscriptionCount={pendingSubCount}
+    >
       <Routes>
         <Route
           index
@@ -331,12 +424,49 @@ const AdminPortalRoutes: React.FC = () => {
           element={<AdminOrdersPage orders={orders} partners={partners} settings={settings} />}
         />
         <Route path="customers" element={<AdminCustomersPage users={users} />} />
-        <Route path="merchants" element={<AdminMerchantsPage merchants={merchants} shops={shops} />} />
+        <Route
+          path="merchants"
+          element={
+            <AdminMerchantsPage
+              merchants={merchants}
+              shops={shops}
+              subscriptions={merchantSubscriptions}
+              settings={settings}
+            />
+          }
+        />
         <Route path="partners" element={<AdminPartnersPage partners={partners} />} />
         <Route path="shops" element={<AdminShopsPage shops={shops} />} />
-        <Route path="categories" element={<AdminCategoriesPage categories={categories} />} />
-        <Route path="products" element={<AdminProductsInventoryPage products={products} mode="products" />} />
-        <Route path="inventory" element={<AdminProductsInventoryPage products={products} mode="inventory" />} />
+        <Route
+          path="categories"
+          element={<AdminCategoriesPage categories={categories} merchants={merchants} />}
+        />
+        <Route
+          path="category-requests"
+          element={
+            <AdminCategoryRequestsPage
+              requests={categoryRequests}
+              categories={categories}
+              merchants={merchants}
+            />
+          }
+        />
+        <Route
+          path="products"
+          element={<AdminProductsInventoryPage products={products} mode="products" />}
+        />
+        <Route
+          path="inventory"
+          element={<AdminProductsInventoryPage products={products} mode="inventory" />}
+        />
+        <Route
+          path="payments"
+          element={<AdminPaymentSettingsPage settings={settings} />}
+        />
+        <Route
+          path="settlements"
+          element={<AdminSettlementsPage ledger={financialLedger} />}
+        />
         <Route path="coupons" element={<AdminCouponsPage coupons={coupons} />} />
         <Route path="service-areas" element={<AdminServiceAreasPage serviceAreas={serviceAreas} />} />
         <Route
@@ -349,6 +479,18 @@ const AdminPortalRoutes: React.FC = () => {
         />
         <Route path="analytics" element={<AdminAnalyticsPage orders={orders} settings={settings} />} />
         <Route path="alerts" element={<AlertsCenterPage portal="admin" />} />
+        <Route
+          path="demo-data"
+          element={
+            <AdminDemoManagementPage
+              shops={shops}
+              merchants={merchants}
+              partners={partners}
+              products={products}
+              orders={orders}
+            />
+          }
+        />
         <Route path="audit-logs" element={<AdminAuditLogsPage auditLogs={auditLogs} />} />
         <Route
           path="settings"
@@ -387,6 +529,16 @@ export default function App() {
                 <NotificationDrawer />
                 <Routes>
                   <Route path="/" element={<PortalLandingPage />} />
+                  <Route
+                    path="/login"
+                    element={
+                      <AuthScreen
+                        redirectOnAuth
+                        portalTitle="Sign In to ZINGO"
+                        portalSubtitle="Sign in with your verified Google or email account to continue to your portal."
+                      />
+                    }
+                  />
                   <Route path="/customer/*" element={<CustomerPortalRoutes />} />
                   <Route
                     path="/merchant/*"
@@ -395,7 +547,18 @@ export default function App() {
                         portalTitle="ZINGO Merchant Portal"
                         portalSubtitle="Sign in with a verified account to register or manage your dark store."
                       >
-                        <MerchantPortalRoutes />
+                        <MerchantPortalRoutes basePath="/merchant" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/store/*"
+                    element={
+                      <ProtectedRoute
+                        portalTitle="ZINGO Store Partner Portal"
+                        portalSubtitle="Sign in with a verified account to register or manage your store."
+                      >
+                        <MerchantPortalRoutes basePath="/store" />
                       </ProtectedRoute>
                     }
                   />

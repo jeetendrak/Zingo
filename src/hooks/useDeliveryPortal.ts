@@ -82,11 +82,16 @@ export function useDeliveryPortal() {
       return;
     }
     return onSnapshot(
-      query(collection(db, 'orders'), where('orderStatus', '==', 'ready_for_pickup')),
+      query(
+        collection(db, 'orders'),
+        where('orderStatus', '==', 'ready_for_pickup'),
+        where('deliveryMode', '==', 'zingo_partner')
+      ),
       (snap) => {
         setReadyOrders(
           snap.docs
             .map((d) => d.data() as Order)
+            .filter((o) => o.deliveryMode !== 'store_self_delivery')
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
         );
       },

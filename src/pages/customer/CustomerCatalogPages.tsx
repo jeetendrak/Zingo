@@ -24,11 +24,16 @@ import {
   haversineDistanceKm,
   isWithinServiceAreas,
 } from '../../utils/geo';
+import {
+  filterServiceableShopsAndProducts,
+  isShopServiceableForLocation,
+} from '../../utils/locationFilter';
+import { formatProductPack } from '../../utils/productUnits';
 import { LeafletMap } from '../../components/common/LeafletMap';
 import { ProductImage } from '../../components/common/ProductImage';
 import { ProductCard } from '../../components/customer/ProductCard';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/common/StateViews';
-import { PUNE_QUICK_LOCATIONS } from '../../constants/locations';
+import { PUNE_DEFAULT_PINCODE, PUNE_QUICK_LOCATIONS } from '../../constants/locations';
 import type { Review } from '../../types';
 
 export const CustomerLocationPage: React.FC = () => {
@@ -40,6 +45,7 @@ export const CustomerLocationPage: React.FC = () => {
   const [label, setLabel] = useState(selectedLocation.label);
   const [addressText, setAddressText] = useState(selectedLocation.addressText);
   const [city, setCity] = useState(selectedLocation.city);
+  const [pincode, setPincode] = useState(selectedLocation.pincode || PUNE_DEFAULT_PINCODE);
   const [lat, setLat] = useState(selectedLocation.lat);
   const [lng, setLng] = useState(selectedLocation.lng);
   const [detecting, setDetecting] = useState(false);
@@ -80,6 +86,7 @@ export const CustomerLocationPage: React.FC = () => {
       label: label.trim() || 'Delivery Pin',
       addressText: addressText.trim() || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
       city: city.trim() || 'Pune',
+      pincode: pincode.trim() || PUNE_DEFAULT_PINCODE,
       lat,
       lng,
     });
@@ -122,6 +129,7 @@ export const CustomerLocationPage: React.FC = () => {
                   setLabel(area.label);
                   setAddressText(area.addressText);
                   setCity(area.city);
+                  setPincode(area.pincode || PUNE_DEFAULT_PINCODE);
                   setLat(area.lat);
                   setLng(area.lng);
                 }}
@@ -166,7 +174,7 @@ export const CustomerLocationPage: React.FC = () => {
       </div>
 
       <form onSubmit={handleSaveLocation} className="space-y-4 rounded-2xl border border-black/8 bg-white p-6">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-semibold text-[#172019]">Area / Label</label>
             <input
@@ -186,6 +194,17 @@ export const CustomerLocationPage: React.FC = () => {
               value={city}
               onChange={(e) => setCity(e.target.value)}
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#172019]">PIN Code</label>
+            <input
+              type="text"
+              required
+              value={pincode}
+              onChange={(e) => setPincode(e.target.value)}
+              placeholder="411021"
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 font-mono text-sm focus:border-[#16A34A] focus:outline-none"
             />
           </div>
         </div>
@@ -242,16 +261,18 @@ export const CustomerLocationPage: React.FC = () => {
 
 export const CustomerNearbyShopsPage: React.FC = () => {
   const { selectedLocation } = useCart();
-  const { shops, loading, error, reload } = useCustomerCatalog();
+  const { shops, products, serviceAreas, loading, error, reload } = useCustomerCatalog();
 
-  const sortedShops = useMemo(() => {
-    return [...shops]
-      .map((s) => ({
-        shop: s,
-        distanceKm: haversineDistanceKm(selectedLocation.lat, selectedLocation.lng, s.lat, s.lng),
-      }))
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [shops, selectedLocation.lat, selectedLocation.lng]);
+  const { eligibleShops: sortedShops } = useMemo(
+    () =>
+      filterServiceableShopsAndProducts({
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+      }),
+    [shops, products, selectedLocation, serviceAreas]
+  );
 
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
@@ -262,7 +283,7 @@ export const CustomerNearbyShopsPage: React.FC = () => {
         <div>
           <h1 className="font-display text-2xl font-bold text-[#172019]">Nearby ZINGO Stores</h1>
           <p className="text-sm text-neutral-600">
-            Showing {sortedShops.length} approved stores near {selectedLocation.label}
+            Showing {sortedShops.length} serviceable stores in {selectedLocation.city} near {selectedLocation.label}
           </p>
         </div>
         <Link
@@ -274,7 +295,15 @@ export const CustomerNearbyShopsPage: React.FC = () => {
       </div>
 
       {sortedShops.length === 0 ? (
-        <EmptyState title="No nearby stores" description="No approved stores are active yet." />
+        <EmptyState
+          title={`No serviceable stores near ${selectedLocation.label}`}
+          description={`Only approved, open stores with active subscriptions delivering to ${selectedLocation.city} are displayed.`}
+          action={
+            <Link to="/customer/location" className="rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019]">
+              Change Delivery Location
+            </Link>
+          }
+        />
       ) : (
         <>
           <LeafletMap
@@ -344,7 +373,7 @@ export const CustomerNearbyShopsPage: React.FC = () => {
 export const CustomerShopDetailsPage: React.FC = () => {
   const { shopId } = useParams<{ shopId: string }>();
   const { selectedLocation } = useCart();
-  const { shops, categories, products, loading, error, reload } = useCustomerCatalog();
+  const { shops, categories, products, serviceAreas, loading, error, reload } = useCustomerCatalog();
   const [selectedCat, setSelectedCat] = useState<string>('all');
   const [reviews, setReviews] = useState<Review[]>([]);
 
@@ -385,6 +414,26 @@ export const CustomerShopDetailsPage: React.FC = () => {
     );
   }
 
+  const serviceability = isShopServiceableForLocation(shop, selectedLocation, serviceAreas);
+  if (!serviceability.serviceable) {
+    return (
+      <EmptyState
+        title={`${shop.name} does not deliver to ${selectedLocation.label}`}
+        description={serviceability.reason || 'This store is outside your selected delivery city or service radius.'}
+        action={
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link to="/customer/location" className="rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019]">
+              Switch Delivery Location
+            </Link>
+            <Link to="/customer/shops" className="rounded-xl bg-[#172019] px-4 py-2 text-xs font-semibold text-white">
+              Browse Local Stores
+            </Link>
+          </div>
+        }
+      />
+    );
+  }
+
   const shopProducts = products.filter((p) => p.shopId === shop.shopId);
   const filteredProducts =
     selectedCat === 'all'
@@ -410,6 +459,10 @@ export const CustomerShopDetailsPage: React.FC = () => {
               <span>{shop.openTime} – {shop.closeTime}</span>
               <span>·</span>
               <span className="tabular-nums">{distKm.toFixed(1)} km away</span>
+              <span>·</span>
+              <span className="text-[#172019]">
+                {shop.deliveryMode === 'store_self_delivery' ? 'Store Self Delivery' : 'ZINGO Partner Delivery'}
+              </span>
             </div>
             <h1 className="mt-2 font-display text-2xl font-extrabold text-[#172019]">{shop.name}</h1>
             <p className="mt-1.5 text-sm text-neutral-600">{shop.description || shop.address}</p>
@@ -503,19 +556,45 @@ export const CustomerShopDetailsPage: React.FC = () => {
 };
 
 export const CustomerCategoriesPage: React.FC = () => {
-  const { categories, products, loading, error, reload } = useCustomerCatalog();
+  const { selectedLocation } = useCart();
+  const { categories, products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
+
+  const { eligibleProducts } = useMemo(
+    () =>
+      filterServiceableShopsAndProducts({
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+      }),
+    [shops, products, selectedLocation, serviceAreas]
+  );
+
+  const visibleCategories = useMemo(() => {
+    const activeIds = new Set(eligibleProducts.map((p) => p.categoryId));
+    return categories.filter((c) => activeIds.has(c.categoryId));
+  }, [categories, eligibleProducts]);
+
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-bold text-[#172019]">Product Categories</h1>
-      {categories.length === 0 ? (
-        <EmptyState title="No categories yet" description="Categories will appear once configured." />
+      <div>
+        <h1 className="font-display text-2xl font-bold text-[#172019]">Product Categories</h1>
+        <p className="text-xs text-neutral-500">
+          Available across serviceable stores in {selectedLocation.label} ({selectedLocation.city})
+        </p>
+      </div>
+      {visibleCategories.length === 0 ? (
+        <EmptyState
+          title="No categories available in your selected location"
+          description="Try changing your delivery location to see categories from nearby stores."
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {categories.map((cat) => {
-            const count = products.filter((p) => p.categoryId === cat.categoryId).length;
+          {visibleCategories.map((cat) => {
+            const count = eligibleProducts.filter((p) => p.categoryId === cat.categoryId).length;
             return (
               <Link
                 key={cat.categoryId}
@@ -538,20 +617,30 @@ export const CustomerCategoriesPage: React.FC = () => {
 
 export const CustomerProductListingPage: React.FC = () => {
   const { categoryId } = useParams<{ categoryId?: string }>();
-  const { categories, products, shops, loading, error, reload } = useCustomerCatalog();
+  const { selectedLocation } = useCart();
+  const { categories, products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
   const [sortBy, setSortBy] = useState<'default' | 'price_asc' | 'price_desc'>('default');
   const [pageSize, setPageSize] = useState(16);
 
-  const shopMap = useMemo(() => new Map(shops.map((s) => [s.shopId, s])), [shops]);
+  const { eligibleProducts, eligibleShopMap: shopMap } = useMemo(
+    () =>
+      filterServiceableShopsAndProducts({
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+      }),
+    [shops, products, selectedLocation, serviceAreas]
+  );
   const activeCategory = categories.find((c) => c.categoryId === categoryId);
 
   const filtered = useMemo(() => {
-    const base = categoryId ? products.filter((p) => p.categoryId === categoryId) : products;
+    const base = categoryId ? eligibleProducts.filter((p) => p.categoryId === categoryId) : eligibleProducts;
     const copy = [...base];
     if (sortBy === 'price_asc') copy.sort((a, b) => a.sellingPrice - b.sellingPrice);
     if (sortBy === 'price_desc') copy.sort((a, b) => b.sellingPrice - a.sellingPrice);
     return copy;
-  }, [products, categoryId, sortBy]);
+  }, [eligibleProducts, categoryId, sortBy]);
 
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
@@ -565,7 +654,9 @@ export const CustomerProductListingPage: React.FC = () => {
           <h1 className="font-display text-2xl font-bold text-[#172019]">
             {activeCategory ? activeCategory.name : 'All Products'}
           </h1>
-          <p className="text-sm text-neutral-500">{filtered.length} products available</p>
+          <p className="text-sm text-neutral-500">
+            {filtered.length} products available near {selectedLocation.label}
+          </p>
         </div>
 
         <select
@@ -581,7 +672,7 @@ export const CustomerProductListingPage: React.FC = () => {
       </div>
 
       {visible.length === 0 ? (
-        <EmptyState title="No products found" description="Try browsing another category or store." />
+        <EmptyState title="No products found" description="No serviceable local stores currently offer items here." />
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
@@ -608,8 +699,8 @@ export const CustomerProductListingPage: React.FC = () => {
 
 export const CustomerProductDetailsPage: React.FC = () => {
   const { productId } = useParams<{ productId: string }>();
-  const { products, shops, loading, error, reload } = useCustomerCatalog();
-  const { cart, addToCart, updateQuantity, markProductViewed } = useCart();
+  const { products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
+  const { cart, selectedLocation, addToCart, updateQuantity, markProductViewed } = useCart();
 
   useEffect(() => {
     if (productId) markProductViewed(productId);
@@ -634,6 +725,9 @@ export const CustomerProductDetailsPage: React.FC = () => {
   }
 
   const shop = shops.find((s) => s.shopId === product.shopId);
+  const serviceability = shop
+    ? isShopServiceableForLocation(shop, selectedLocation, serviceAreas)
+    : { serviceable: false, reason: 'Store unavailable.' };
   const cartItem = cart.items.find((i) => i.productId === product.productId);
   const qtyInCart = cartItem?.quantity || 0;
   const discountPct =
@@ -648,6 +742,15 @@ export const CustomerProductDetailsPage: React.FC = () => {
         Back to Products
       </Link>
 
+      {!serviceability.serviceable && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-medium text-amber-900">
+          {serviceability.reason || `Not serviceable in ${selectedLocation.label} (${selectedLocation.city}).`}{' '}
+          <Link to="/customer/location" className="font-bold underline">
+            Change location
+          </Link>
+        </div>
+      )}
+
       <div className="grid gap-6 rounded-3xl border border-black/8 bg-white p-6 md:grid-cols-12">
         <div className="overflow-hidden rounded-2xl bg-[#F8F9F5] md:col-span-6">
           <ProductImage src={product.imageUrl} alt={product.name} className="aspect-[4/3] w-full" />
@@ -656,7 +759,7 @@ export const CustomerProductDetailsPage: React.FC = () => {
         <div className="flex flex-col justify-between md:col-span-6">
           <div>
             <p className="text-xs font-semibold text-[#16A34A]">
-              {product.categoryName || 'Grocery'} · {product.unit}
+              {product.categoryName || 'Grocery'} · {formatProductPack(product)}
             </p>
             <h1 className="mt-2 font-display text-2xl font-extrabold text-[#172019]">{product.name}</h1>
             <p className="mt-3 text-sm leading-relaxed text-neutral-600">
@@ -716,11 +819,11 @@ export const CustomerProductDetailsPage: React.FC = () => {
               ) : (
                 <button
                   type="button"
-                  disabled={!shop || !product.isAvailable || product.stockQuantity <= 0}
-                  onClick={() => shop && addToCart(product, shop)}
+                  disabled={!shop || !serviceability.serviceable || !product.isAvailable || product.stockQuantity <= 0}
+                  onClick={() => shop && serviceability.serviceable && addToCart(product, shop)}
                   className="min-h-[48px] flex-1 rounded-xl bg-[#16A34A] px-6 py-3 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-40"
                 >
-                  Add to Cart
+                  {serviceability.serviceable ? 'Add to Cart' : 'Unavailable in Area'}
                 </button>
               )}
 
@@ -743,7 +846,8 @@ export const CustomerSearchPage: React.FC = () => {
   const initialQuery = searchParams.get('q') || '';
   const [term, setTerm] = useState(initialQuery);
   const [debounced, setDebounced] = useState(initialQuery);
-  const { products, shops, loading, error, reload } = useCustomerCatalog();
+  const { selectedLocation } = useCart();
+  const { products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -755,11 +859,20 @@ export const CustomerSearchPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [term, setSearchParams]);
 
-  const shopMap = useMemo(() => new Map(shops.map((s) => [s.shopId, s])), [shops]);
+  const { eligibleProducts, eligibleShopMap: shopMap } = useMemo(
+    () =>
+      filterServiceableShopsAndProducts({
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+      }),
+    [shops, products, selectedLocation, serviceAreas]
+  );
 
   const results = useMemo(() => {
-    if (!debounced) return products.slice(0, 12);
-    return products.filter((p) => {
+    if (!debounced) return eligibleProducts.slice(0, 12);
+    return eligibleProducts.filter((p) => {
       const shopName = shopMap.get(p.shopId)?.name.toLowerCase() || '';
       const haystack = [
         p.name.toLowerCase(),
@@ -770,7 +883,7 @@ export const CustomerSearchPage: React.FC = () => {
       ].join(' ');
       return haystack.includes(debounced);
     });
-  }, [debounced, products, shopMap]);
+  }, [debounced, eligibleProducts, shopMap]);
 
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;

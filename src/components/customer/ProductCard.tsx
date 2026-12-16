@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Minus, Plus } from 'lucide-react';
 import { useCart } from '../../contexts/CartContext';
 import { formatCurrency } from '../../utils/geo';
+import { formatProductPack } from '../../utils/productUnits';
 import { ProductImage } from '../common/ProductImage';
 import type { Product, Shop } from '../../types';
 
@@ -52,7 +53,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, shop }) => {
               />
             </span>
           )}
-          <span className="truncate">{product.unit}</span>
+          <span className="truncate">{formatProductPack(product)}</span>
           {discountPct > 0 && (
             <>
               <span aria-hidden="true">·</span>

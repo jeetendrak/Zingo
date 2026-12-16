@@ -45,6 +45,24 @@ service cloud.firestore {
         get(/databases/$(database)/documents/deliveryPartners/$(request.auth.uid)).data.approvalStatus == 'approved';
     }
 
+    function isShopSubscriptionValid(shopData) {
+      return (!('subscriptionStatus' in shopData) || shopData.subscriptionStatus == 'active' ||
+        (shopData.subscriptionStatus == 'trial' && (!('trialEndAt' in shopData) || request.time < shopData.trialEndAt)));
+    }
+
+    function isCategoryAuthorizedForMerchant(catId, mrcId) {
+      return exists(/databases/$(database)/documents/categories/$(catId)) &&
+        get(/databases/$(database)/documents/categories/$(catId)).data.isActive == true &&
+        (
+          !('visibility' in get(/databases/$(database)/documents/categories/$(catId)).data) ||
+          get(/databases/$(database)/documents/categories/$(catId)).data.visibility == 'all_merchants' ||
+          (
+            'allowedMerchantIds' in get(/databases/$(database)/documents/categories/$(catId)).data &&
+            mrcId in get(/databases/$(database)/documents/categories/$(catId)).data.allowedMerchantIds
+          )
+        );
+    }
+
     // ------------------------------------------------------------------
     // Entity Validation Blueprints
     // ------------------------------------------------------------------
@@ -75,7 +93,7 @@ service cloud.firestore {
 
     function isValidMerchant(data) {
       return data.keys().hasAll(['merchantId', 'ownerId', 'businessName', 'ownerName', 'email', 'phone', 'approvalStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['merchantId', 'ownerId', 'businessName', 'ownerName', 'email', 'phone', 'gstNumber', 'approvalStatus', 'rejectionReason', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['merchantId', 'ownerId', 'businessName', 'ownerName', 'email', 'phone', 'gstNumber', 'approvalStatus', 'rejectionReason', 'approvedAt', 'trialStartAt', 'trialEndAt', 'subscriptionStatus', 'currentPlan', 'latestSubscriptionId', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.merchantId) &&
         isValidId(data.ownerId) &&
         data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120 &&
@@ -84,6 +102,12 @@ service cloud.firestore {
         data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 20 &&
         (!('gstNumber' in data) || (data.gstNumber is string && data.gstNumber.size() <= 32)) &&
         (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        (!('approvedAt' in data) || data.approvedAt is timestamp) &&
+        (!('trialStartAt' in data) || data.trialStartAt is timestamp) &&
+        (!('trialEndAt' in data) || data.trialEndAt is timestamp) &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'expired', 'payment_failed']) &&
+        (!('currentPlan' in data) || (data.currentPlan is string && data.currentPlan.size() <= 64)) &&
+        (!('latestSubscriptionId' in data) || (data.latestSubscriptionId is string && data.latestSubscriptionId.size() <= 128)) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended'] &&
         data.createdAt is timestamp &&
@@ -92,7 +116,7 @@ service cloud.firestore {
 
     function isValidDeliveryPartner(data) {
       return data.keys().hasAll(['partnerId', 'ownerId', 'fullName', 'email', 'phone', 'vehicleType', 'vehicleNumber', 'approvalStatus', 'isOnline', 'completedDeliveries', 'totalEarnings', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['partnerId', 'ownerId', 'fullName', 'email', 'phone', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'approvalStatus', 'rejectionReason', 'isOnline', 'currentLat', 'currentLng', 'activeAssignmentId', 'completedDeliveries', 'totalEarnings', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['partnerId', 'ownerId', 'fullName', 'email', 'phone', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'approvalStatus', 'rejectionReason', 'isOnline', 'currentLat', 'currentLng', 'zoneName', 'city', 'isSimulatedLocation', 'activeAssignmentId', 'completedDeliveries', 'totalEarnings', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.partnerId) &&
         isValidId(data.ownerId) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
@@ -104,6 +128,9 @@ service cloud.firestore {
         (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
         (!('currentLat' in data) || data.currentLat is number) &&
         (!('currentLng' in data) || data.currentLng is number) &&
+        (!('zoneName' in data) || (data.zoneName is string && data.zoneName.size() <= 100)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('isSimulatedLocation' in data) || data.isSimulatedLocation is bool) &&
         (!('activeAssignmentId' in data) || (data.activeAssignmentId is string && data.activeAssignmentId.size() <= 128)) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended'] &&
@@ -116,7 +143,7 @@ service cloud.firestore {
 
     function isValidShop(data) {
       return data.keys().hasAll(['shopId', 'merchantId', 'ownerId', 'name', 'address', 'area', 'lat', 'lng', 'deliveryRadiusKm', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'approvalStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['shopId', 'merchantId', 'ownerId', 'name', 'description', 'address', 'area', 'lat', 'lng', 'deliveryRadiusKm', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'rating', 'reviewCount', 'imageUrl', 'approvalStatus', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['shopId', 'merchantId', 'ownerId', 'name', 'description', 'address', 'area', 'locality', 'city', 'state', 'pincode', 'serviceablePincodes', 'addressVerificationStatus', 'preciseAddressPending', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryMode', 'deliveryAvailable', 'selfDeliveryFee', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'rating', 'reviewCount', 'imageUrl', 'approvalStatus', 'trialEndAt', 'subscriptionStatus', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.shopId) &&
         isValidId(data.merchantId) &&
         isValidId(data.ownerId) &&
@@ -124,16 +151,28 @@ service cloud.firestore {
         (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
         data.address is string && data.address.size() >= 3 && data.address.size() <= 300 &&
         data.area is string && data.area.size() >= 2 && data.area.size() <= 100 &&
+        (!('locality' in data) || (data.locality is string && data.locality.size() <= 100)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+        (!('pincode' in data) || (data.pincode is string && data.pincode.size() <= 12)) &&
+        (!('serviceablePincodes' in data) || (data.serviceablePincodes is list && data.serviceablePincodes.size() <= 50 && (data.serviceablePincodes.size() == 0 || data.serviceablePincodes[0] is string))) &&
+        (!('addressVerificationStatus' in data) || data.addressVerificationStatus in ['verified', 'verified_locality', 'pending_verification']) &&
+        (!('preciseAddressPending' in data) || data.preciseAddressPending is bool) &&
         data.lat is number && data.lat >= -90 && data.lat <= 90 &&
         data.lng is number && data.lng >= -180 && data.lng <= 180 &&
         data.deliveryRadiusKm is number && data.deliveryRadiusKm > 0 && data.deliveryRadiusKm <= 50 &&
+        (!('deliveryMode' in data) || data.deliveryMode in ['zingo_partner', 'store_self_delivery']) &&
+        (!('deliveryAvailable' in data) || data.deliveryAvailable is bool) &&
+        (!('selfDeliveryFee' in data) || (data.selfDeliveryFee is number && data.selfDeliveryFee >= 0 && data.selfDeliveryFee <= 200)) &&
         data.isOpen is bool &&
         data.openTime is string && data.openTime.size() <= 10 &&
         data.closeTime is string && data.closeTime.size() <= 10 &&
         data.prepTimeMins is number && data.prepTimeMins >= 1 && data.prepTimeMins <= 120 &&
         (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
         (!('reviewCount' in data) || (data.reviewCount is number && data.reviewCount >= 0)) &&
-        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        (!('trialEndAt' in data) || data.trialEndAt is timestamp) &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'expired', 'payment_failed']) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended'] &&
         data.createdAt is timestamp &&
@@ -142,12 +181,16 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['categoryId', 'name', 'slug', 'sortOrder', 'isActive', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['categoryId', 'name', 'slug', 'description', 'iconName', 'sortOrder', 'isActive', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['categoryId', 'name', 'slug', 'description', 'iconName', 'parentCategoryId', 'visibility', 'allowedMerchantIds', 'requestedByMerchantId', 'sortOrder', 'isActive', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.categoryId) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
         data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
         (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 50)) &&
+        (!('parentCategoryId' in data) || (data.parentCategoryId is string && data.parentCategoryId.size() <= 128)) &&
+        (!('visibility' in data) || data.visibility in ['all_merchants', 'selected_merchants']) &&
+        (!('allowedMerchantIds' in data) || (data.allowedMerchantIds is list && data.allowedMerchantIds.size() <= 100 && (data.allowedMerchantIds.size() == 0 || data.allowedMerchantIds[0] is string))) &&
+        (!('requestedByMerchantId' in data) || (data.requestedByMerchantId is string && data.requestedByMerchantId.size() <= 128)) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.sortOrder is number &&
         data.isActive is bool &&
@@ -155,9 +198,35 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCategoryRequest(data) {
+      return data.keys().hasAll(['requestId', 'merchantId', 'merchantOwnerId', 'merchantName', 'requestedName', 'status', 'visibility', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['requestId', 'merchantId', 'merchantOwnerId', 'merchantName', 'shopId', 'requestedName', 'description', 'suggestedParentCategoryId', 'iconName', 'imageUrl', 'status', 'visibility', 'allowedMerchantIds', 'assignedParentCategoryId', 'approvedCategoryId', 'adminNotes', 'reviewedBy', 'reviewedAt', 'isDemo', 'createdAt', 'updatedAt']) &&
+        isValidId(data.requestId) &&
+        isValidId(data.merchantId) &&
+        isValidId(data.merchantOwnerId) &&
+        data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 120 &&
+        (!('shopId' in data) || (data.shopId is string && data.shopId.size() <= 128)) &&
+        data.requestedName is string && data.requestedName.size() >= 2 && data.requestedName.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+        (!('suggestedParentCategoryId' in data) || (data.suggestedParentCategoryId is string && data.suggestedParentCategoryId.size() <= 128)) &&
+        (!('iconName' in data) || (data.iconName is string && data.iconName.size() <= 50)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.visibility in ['all_merchants', 'selected_merchants'] &&
+        (!('allowedMerchantIds' in data) || (data.allowedMerchantIds is list && data.allowedMerchantIds.size() <= 100 && (data.allowedMerchantIds.size() == 0 || data.allowedMerchantIds[0] is string))) &&
+        (!('assignedParentCategoryId' in data) || (data.assignedParentCategoryId is string && data.assignedParentCategoryId.size() <= 128)) &&
+        (!('approvedCategoryId' in data) || (data.approvedCategoryId is string && data.approvedCategoryId.size() <= 128)) &&
+        (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 400)) &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidProduct(data) {
       return data.keys().hasAll(['productId', 'shopId', 'merchantId', 'ownerId', 'categoryId', 'name', 'sellingPrice', 'mrp', 'unit', 'stockQuantity', 'isAvailable', 'dietaryType', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['productId', 'shopId', 'merchantId', 'ownerId', 'categoryId', 'categoryName', 'name', 'description', 'imageUrl', 'sellingPrice', 'mrp', 'discountPercent', 'unit', 'stockQuantity', 'isAvailable', 'dietaryType', 'searchKeywords', 'isPopular', 'isBestSeller', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['productId', 'shopId', 'merchantId', 'ownerId', 'categoryId', 'categoryName', 'name', 'description', 'imageUrl', 'imageSourceType', 'imageMetadata', 'galleryImages', 'sellingPrice', 'mrp', 'discountPercent', 'unit', 'packSize', 'unitType', 'isCustomPackSize', 'customUnitLabel', 'stockQuantity', 'isAvailable', 'dietaryType', 'searchKeywords', 'isPopular', 'isBestSeller', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.productId) &&
         isValidId(data.shopId) &&
         isValidId(data.merchantId) &&
@@ -166,11 +235,18 @@ service cloud.firestore {
         (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80)) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
-        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        (!('imageSourceType' in data) || data.imageSourceType in ['preset', 'upload', 'url']) &&
+        (!('imageMetadata' in data) || data.imageMetadata is map) &&
+        (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 8 && (data.galleryImages.size() == 0 || data.galleryImages[0] is string))) &&
         data.sellingPrice is number && data.sellingPrice > 0 &&
         data.mrp is number && data.mrp >= data.sellingPrice &&
         (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
+        (!('packSize' in data) || (data.packSize is number && data.packSize > 0)) &&
+        (!('unitType' in data) || data.unitType in ['weight', 'volume', 'count', 'other']) &&
+        (!('isCustomPackSize' in data) || data.isCustomPackSize is bool) &&
+        (!('customUnitLabel' in data) || (data.customUnitLabel is string && data.customUnitLabel.size() <= 40)) &&
         data.stockQuantity is number && data.stockQuantity >= 0 &&
         data.isAvailable is bool &&
         data.dietaryType in ['veg', 'non_veg', 'na'] &&
@@ -215,7 +291,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['orderId', 'idempotencyKey', 'customerId', 'customerName', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'items', 'itemSubtotal', 'discount', 'deliveryFee', 'platformFee', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'deliveryAddressSnapshot', 'otpVerified', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'idempotencyKey', 'customerId', 'customerName', 'customerPhone', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'shopAddress', 'shopLat', 'shopLng', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'items', 'itemSubtotal', 'discount', 'couponCode', 'deliveryFee', 'platformFee', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'deliveryAddressSnapshot', 'deliveryInstructions', 'otpVerified', 'otpExpiresAt', 'rating', 'reviewComment', 'rejectionReason', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'idempotencyKey', 'customerId', 'customerName', 'customerPhone', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'shopAddress', 'shopLat', 'shopLng', 'deliveryMode', 'selfDeliveryStaffName', 'selfDeliveryStaffPhone', 'selfDeliveryDispatchedAt', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'items', 'itemSubtotal', 'discount', 'couponCode', 'deliveryFee', 'platformFee', 'tax', 'total', 'merchantPayable', 'platformCommission', 'refundAmount', 'settlementStatus', 'settlementId', 'paymentMethod', 'paymentStatus', 'orderStatus', 'deliveryAddressSnapshot', 'deliveryInstructions', 'otpVerified', 'otpExpiresAt', 'rating', 'reviewComment', 'rejectionReason', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.orderId) &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 128 &&
         isValidId(data.customerId) &&
@@ -228,6 +304,10 @@ service cloud.firestore {
         (!('shopAddress' in data) || (data.shopAddress is string && data.shopAddress.size() <= 300)) &&
         (!('shopLat' in data) || data.shopLat is number) &&
         (!('shopLng' in data) || data.shopLng is number) &&
+        (!('deliveryMode' in data) || data.deliveryMode in ['zingo_partner', 'store_self_delivery']) &&
+        (!('selfDeliveryStaffName' in data) || (data.selfDeliveryStaffName is string && data.selfDeliveryStaffName.size() <= 100)) &&
+        (!('selfDeliveryStaffPhone' in data) || (data.selfDeliveryStaffPhone is string && data.selfDeliveryStaffPhone.size() <= 20)) &&
+        (!('selfDeliveryDispatchedAt' in data) || data.selfDeliveryDispatchedAt is timestamp) &&
         (!('deliveryPartnerId' in data) || (data.deliveryPartnerId is string && data.deliveryPartnerId.size() <= 128)) &&
         (!('deliveryPartnerOwnerId' in data) || (data.deliveryPartnerOwnerId is string && data.deliveryPartnerOwnerId.size() <= 128)) &&
         (!('deliveryPartnerName' in data) || (data.deliveryPartnerName is string && data.deliveryPartnerName.size() <= 100)) &&
@@ -239,6 +319,11 @@ service cloud.firestore {
         data.platformFee is number && data.platformFee >= 0 &&
         data.tax is number && data.tax >= 0 &&
         data.total is number && data.total > 0 &&
+        (!('merchantPayable' in data) || (data.merchantPayable is number && data.merchantPayable >= 0)) &&
+        (!('platformCommission' in data) || (data.platformCommission is number && data.platformCommission >= 0)) &&
+        (!('refundAmount' in data) || (data.refundAmount is number && data.refundAmount >= 0)) &&
+        (!('settlementStatus' in data) || data.settlementStatus in ['pending', 'eligible', 'scheduled', 'processing', 'completed', 'failed', 'on_hold', 'reversed']) &&
+        (!('settlementId' in data) || (data.settlementId is string && data.settlementId.size() <= 128)) &&
         data.paymentMethod == 'COD' &&
         data.paymentStatus in ['pending', 'collected', 'refunded'] &&
         data.orderStatus in ['pending', 'accepted', 'preparing', 'ready_for_pickup', 'assigned', 'picked_up', 'out_for_delivery', 'delivered', 'rejected', 'cancelled'] &&
@@ -331,7 +416,7 @@ service cloud.firestore {
         isValidId(data.categoryId) &&
         data.categoryName is string && data.categoryName.size() <= 80 &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
-        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
         isValidId(data.shopId) &&
         data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
         (!('shopArea' in data) || (data.shopArea is string && data.shopArea.size() <= 100)) &&
@@ -367,7 +452,7 @@ service cloud.firestore {
 
     function isValidPlatformSetting(data) {
       return data.keys().hasAll(['settingId', 'deliveryFee', 'freeDeliveryThreshold', 'platformFee', 'taxRatePercent', 'commissionPercent', 'partnerBaseEarning', 'minOrderValue', 'updatedAt']) &&
-        data.keys().hasOnly(['settingId', 'deliveryFee', 'freeDeliveryThreshold', 'platformFee', 'taxRatePercent', 'commissionPercent', 'partnerBaseEarning', 'minOrderValue', 'announcementBanner', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['settingId', 'deliveryFee', 'freeDeliveryThreshold', 'platformFee', 'taxRatePercent', 'commissionPercent', 'partnerBaseEarning', 'minOrderValue', 'monthlySubscriptionPrice', 'trialDurationDays', 'onlinePaymentsEnabled', 'autoSettlementsEnabled', 'upiConfig', 'announcementBanner', 'updatedBy', 'updatedAt']) &&
         isValidId(data.settingId) &&
         data.deliveryFee is number && data.deliveryFee >= 0 &&
         data.freeDeliveryThreshold is number && data.freeDeliveryThreshold >= 0 &&
@@ -376,8 +461,67 @@ service cloud.firestore {
         data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 50 &&
         data.partnerBaseEarning is number && data.partnerBaseEarning >= 0 &&
         data.minOrderValue is number && data.minOrderValue >= 0 &&
+        (!('monthlySubscriptionPrice' in data) || (data.monthlySubscriptionPrice is number && data.monthlySubscriptionPrice >= 0 && data.monthlySubscriptionPrice <= 50000)) &&
+        (!('trialDurationDays' in data) || (data.trialDurationDays is number && data.trialDurationDays >= 1 && data.trialDurationDays <= 90)) &&
+        (!('onlinePaymentsEnabled' in data) || data.onlinePaymentsEnabled is bool) &&
+        (!('autoSettlementsEnabled' in data) || data.autoSettlementsEnabled is bool) &&
+        (!('upiConfig' in data) || data.upiConfig is map) &&
         (!('announcementBanner' in data) || (data.announcementBanner is string && data.announcementBanner.size() <= 300)) &&
         (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMerchantSubscription(data) {
+      return data.keys().hasAll(['subscriptionId', 'merchantId', 'merchantOwnerId', 'planCode', 'planPriceInr', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['subscriptionId', 'merchantId', 'merchantOwnerId', 'merchantName', 'planCode', 'planPriceInr', 'status', 'trialStartAt', 'trialEndAt', 'periodStartAt', 'periodEndAt', 'paymentReference', 'verifiedByAdmin', 'notes', 'isDemo', 'createdAt', 'updatedAt']) &&
+        isValidId(data.subscriptionId) &&
+        isValidId(data.merchantId) &&
+        isValidId(data.merchantOwnerId) &&
+        (!('merchantName' in data) || (data.merchantName is string && data.merchantName.size() <= 120)) &&
+        data.planCode is string && data.planCode.size() >= 1 && data.planCode.size() <= 64 &&
+        data.planPriceInr is number && data.planPriceInr >= 0 && data.planPriceInr <= 50000 &&
+        data.status in ['trial', 'active', 'expired', 'payment_failed', 'pending_verification'] &&
+        (!('trialStartAt' in data) || data.trialStartAt is timestamp) &&
+        (!('trialEndAt' in data) || data.trialEndAt is timestamp) &&
+        (!('periodStartAt' in data) || data.periodStartAt is timestamp) &&
+        (!('periodEndAt' in data) || data.periodEndAt is timestamp) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+        (!('verifiedByAdmin' in data) || data.verifiedByAdmin is bool) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFinancialLedgerEntry(data) {
+      return data.keys().hasAll(['entryId', 'orderId', 'customerId', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'deliveryMode', 'paymentMethod', 'paymentStatus', 'grossAmount', 'itemSubtotal', 'discount', 'deliveryFee', 'platformFee', 'tax', 'platformCommission', 'merchantPayable', 'refundAmount', 'settlementStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['entryId', 'orderId', 'customerId', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'deliveryMode', 'paymentMethod', 'paymentStatus', 'grossAmount', 'itemSubtotal', 'discount', 'deliveryFee', 'platformFee', 'tax', 'platformCommission', 'merchantPayable', 'refundAmount', 'settlementStatus', 'payoutReference', 'settlementScheduledAt', 'settledAt', 'notes', 'isDemo', 'createdAt', 'updatedAt']) &&
+        isValidId(data.entryId) &&
+        isValidId(data.orderId) &&
+        isValidId(data.customerId) &&
+        isValidId(data.merchantId) &&
+        isValidId(data.merchantOwnerId) &&
+        isValidId(data.shopId) &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+        data.deliveryMode in ['zingo_partner', 'store_self_delivery'] &&
+        data.paymentMethod == 'COD' &&
+        data.paymentStatus in ['pending', 'collected', 'refunded'] &&
+        data.grossAmount is number && data.grossAmount >= 0 &&
+        data.itemSubtotal is number && data.itemSubtotal >= 0 &&
+        data.discount is number && data.discount >= 0 &&
+        data.deliveryFee is number && data.deliveryFee >= 0 &&
+        data.platformFee is number && data.platformFee >= 0 &&
+        data.tax is number && data.tax >= 0 &&
+        data.platformCommission is number && data.platformCommission >= 0 &&
+        data.merchantPayable is number && data.merchantPayable >= 0 &&
+        data.refundAmount is number && data.refundAmount >= 0 &&
+        data.settlementStatus in ['pending', 'eligible', 'scheduled', 'processing', 'completed', 'failed', 'on_hold', 'reversed'] &&
+        (!('payoutReference' in data) || (data.payoutReference is string && data.payoutReference.size() <= 128)) &&
+        (!('settlementScheduledAt' in data) || data.settlementScheduledAt is timestamp) &&
+        (!('settledAt' in data) || data.settledAt is timestamp) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -567,7 +711,7 @@ service cloud.firestore {
           (
             existing().ownerId == request.auth.uid &&
             incoming().approvalStatus == existing().approvalStatus &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'address', 'area', 'lat', 'lng', 'deliveryRadiusKm', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'imageUrl', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'address', 'area', 'locality', 'city', 'state', 'pincode', 'serviceablePincodes', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryMode', 'deliveryAvailable', 'selfDeliveryFee', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'imageUrl', 'updatedAt'])
           )
         );
       allow delete: if isAdmin();
@@ -579,6 +723,31 @@ service cloud.firestore {
       allow create: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) && incoming().categoryId == categoryId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) && incoming().categoryId == existing().categoryId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
       allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /categoryRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (isAdmin() || (resource != null && existing().merchantOwnerId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.merchantOwnerId == request.auth.uid);
+      allow create: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidCategoryRequest(incoming()) &&
+        incoming().requestId == requestId &&
+        incoming().merchantOwnerId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().visibility == 'selected_merchants' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/merchants/$(incoming().merchantId)) &&
+        get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.ownerId == request.auth.uid;
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidCategoryRequest(incoming()) &&
+        incoming().requestId == existing().requestId &&
+        incoming().merchantId == existing().merchantId &&
+        incoming().merchantOwnerId == existing().merchantOwnerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(requestId) && isAdmin();
     }
 
     match /products/{productId} {
@@ -603,7 +772,8 @@ service cloud.firestore {
           (
             incoming().ownerId == request.auth.uid &&
             exists(/databases/$(database)/documents/shops/$(incoming().shopId)) &&
-            get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid
+            get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.ownerId == request.auth.uid &&
+            isCategoryAuthorizedForMerchant(incoming().categoryId, incoming().merchantId)
           )
         );
       allow update: if isValidId(productId) &&
@@ -619,7 +789,8 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'categoryName', 'name', 'description', 'imageUrl', 'sellingPrice', 'mrp', 'discountPercent', 'unit', 'stockQuantity', 'isAvailable', 'dietaryType', 'searchKeywords', 'isPopular', 'isBestSeller', 'updatedAt'])
+            isCategoryAuthorizedForMerchant(incoming().categoryId, existing().merchantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'categoryName', 'name', 'description', 'imageUrl', 'imageSourceType', 'imageMetadata', 'galleryImages', 'sellingPrice', 'mrp', 'discountPercent', 'unit', 'packSize', 'unitType', 'isCustomPackSize', 'customUnitLabel', 'stockQuantity', 'isAvailable', 'dietaryType', 'searchKeywords', 'isPopular', 'isBestSeller', 'updatedAt'])
           ) ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['stockQuantity', 'updatedAt']) &&
@@ -657,19 +828,26 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isSignedIn() && (
         isAdmin() ||
-        (resource != null && (
-          existing().customerId == request.auth.uid ||
-          existing().merchantOwnerId == request.auth.uid ||
-          existing().deliveryPartnerOwnerId == request.auth.uid ||
-          (existing().orderStatus == 'ready_for_pickup' && isApprovedPartner())
-        ))
+        resource == null ||
+        existing().customerId == request.auth.uid ||
+        existing().merchantOwnerId == request.auth.uid ||
+        existing().deliveryPartnerOwnerId == request.auth.uid ||
+        (
+          existing().orderStatus == 'ready_for_pickup' &&
+          (!('deliveryMode' in existing()) || existing().deliveryMode == 'zingo_partner') &&
+          isApprovedPartner()
+        )
       );
       allow list: if isSignedIn() && (
         isAdmin() ||
         resource.data.customerId == request.auth.uid ||
         resource.data.merchantOwnerId == request.auth.uid ||
         resource.data.deliveryPartnerOwnerId == request.auth.uid ||
-        (resource.data.orderStatus == 'ready_for_pickup' && isApprovedPartner())
+        (
+          resource.data.orderStatus == 'ready_for_pickup' &&
+          resource.data.deliveryMode == 'zingo_partner' &&
+          isApprovedPartner()
+        )
       );
       allow create: if isValidId(orderId) &&
         isSignedIn() &&
@@ -685,6 +863,9 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/shops/$(incoming().shopId)) &&
         get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.approvalStatus == 'approved' &&
         get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.isOpen == true &&
+        (!('deliveryAvailable' in get(/databases/$(database)/documents/shops/$(incoming().shopId)).data) ||
+          get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.deliveryAvailable == true) &&
+        isShopSubscriptionValid(get(/databases/$(database)/documents/shops/$(incoming().shopId)).data) &&
         existsAfter(/databases/$(database)/documents/orderSecrets/$(orderId));
       allow update: if isValidId(orderId) &&
         isSignedIn() &&
@@ -725,14 +906,51 @@ service cloud.firestore {
             incoming().paymentStatus == existing().paymentStatus &&
             incoming().otpVerified == existing().otpVerified &&
             (
-              (existing().orderStatus == 'pending' && incoming().orderStatus in ['accepted', 'rejected']) ||
+              (
+                existing().orderStatus == 'pending' &&
+                incoming().orderStatus == 'accepted' &&
+                isShopSubscriptionValid(get(/databases/$(database)/documents/shops/$(existing().shopId)).data)
+              ) ||
+              (existing().orderStatus == 'pending' && incoming().orderStatus == 'rejected') ||
               (existing().orderStatus == 'accepted' && incoming().orderStatus == 'preparing') ||
               (existing().orderStatus == 'preparing' && incoming().orderStatus == 'ready_for_pickup')
             ) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'rejectionReason', 'updatedAt'])
           ) ||
           (
+            existing().merchantOwnerId == request.auth.uid &&
+            existing().deliveryMode == 'store_self_delivery' &&
+            !(existing().orderStatus in ['delivered', 'rejected', 'cancelled']) &&
+            (
+              (
+                existing().orderStatus == 'ready_for_pickup' &&
+                incoming().orderStatus == 'assigned' &&
+                incoming().selfDeliveryStaffName is string &&
+                incoming().selfDeliveryStaffName.size() >= 2 &&
+                incoming().selfDeliveryStaffPhone is string &&
+                incoming().selfDeliveryStaffPhone.size() >= 6 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'selfDeliveryStaffName', 'selfDeliveryStaffPhone', 'selfDeliveryDispatchedAt', 'updatedAt'])
+              ) ||
+              (
+                (
+                  (existing().orderStatus == 'assigned' && incoming().orderStatus in ['picked_up', 'out_for_delivery']) ||
+                  (existing().orderStatus == 'picked_up' && incoming().orderStatus == 'out_for_delivery')
+                ) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'updatedAt'])
+              ) ||
+              (
+                existing().orderStatus in ['picked_up', 'out_for_delivery'] &&
+                incoming().orderStatus == 'delivered' &&
+                incoming().paymentStatus == 'collected' &&
+                incoming().otpVerified == true &&
+                getAfter(/databases/$(database)/documents/orderSecrets/$(orderId)).data.used == true &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'otpVerified', 'updatedAt'])
+              )
+            )
+          ) ||
+          (
             isApprovedPartner() &&
+            (!('deliveryMode' in existing()) || existing().deliveryMode == 'zingo_partner') &&
             existing().orderStatus == 'ready_for_pickup' &&
             incoming().orderStatus == 'assigned' &&
             incoming().deliveryPartnerOwnerId == request.auth.uid &&
@@ -740,6 +958,7 @@ service cloud.firestore {
           ) ||
           (
             existing().deliveryPartnerOwnerId == request.auth.uid &&
+            (!('deliveryMode' in existing()) || existing().deliveryMode == 'zingo_partner') &&
             !(existing().orderStatus in ['delivered', 'rejected', 'cancelled']) &&
             (
               (
@@ -792,7 +1011,15 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['used', 'submittedOtp']) &&
         (
           isAdmin() ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerOwnerId == request.auth.uid
+          (
+            (!('deliveryMode' in get(/databases/$(database)/documents/orders/$(orderId)).data) ||
+              get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryMode == 'zingo_partner') &&
+            get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerOwnerId == request.auth.uid
+          ) ||
+          (
+            get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryMode == 'store_self_delivery' &&
+            get(/databases/$(database)/documents/orders/$(orderId)).data.merchantOwnerId == request.auth.uid
+          )
         );
       allow delete: if isAdmin();
     }
@@ -925,6 +1152,81 @@ service cloud.firestore {
       allow create: if isValidId(settingId) && isAdmin() && isValidPlatformSetting(incoming()) && incoming().settingId == settingId && incoming().updatedAt == request.time;
       allow update: if isValidId(settingId) && isAdmin() && isValidPlatformSetting(incoming()) && incoming().settingId == existing().settingId && incoming().updatedAt == request.time;
       allow delete: if isAdmin();
+    }
+
+    match /merchantSubscriptions/{subscriptionId} {
+      allow get: if isValidId(subscriptionId) && isSignedIn() && (isAdmin() || (resource != null && existing().merchantOwnerId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.merchantOwnerId == request.auth.uid);
+      allow create: if isValidId(subscriptionId) &&
+        isSignedIn() &&
+        isValidMerchantSubscription(incoming()) &&
+        incoming().subscriptionId == subscriptionId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().merchantOwnerId == request.auth.uid &&
+            incoming().status == 'pending_verification' &&
+            (!('verifiedByAdmin' in incoming()) || incoming().verifiedByAdmin == false) &&
+            exists(/databases/$(database)/documents/merchants/$(incoming().merchantId)) &&
+            get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if isValidId(subscriptionId) &&
+        isAdmin() &&
+        isValidMerchantSubscription(incoming()) &&
+        incoming().subscriptionId == existing().subscriptionId &&
+        incoming().merchantId == existing().merchantId &&
+        incoming().merchantOwnerId == existing().merchantOwnerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(subscriptionId) && isAdmin() && existing().isDemo == true;
+    }
+
+    match /financialLedger/{entryId} {
+      allow get: if isValidId(entryId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && (
+          existing().merchantOwnerId == request.auth.uid ||
+          existing().customerId == request.auth.uid
+        ))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.merchantOwnerId == request.auth.uid ||
+        resource.data.customerId == request.auth.uid
+      );
+      allow create: if isValidId(entryId) &&
+        isSignedIn() &&
+        isValidFinancialLedgerEntry(incoming()) &&
+        incoming().entryId == entryId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().customerId == request.auth.uid &&
+            incoming().settlementStatus in ['pending', 'eligible'] &&
+            existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+            getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.customerId == request.auth.uid
+          )
+        );
+      allow update: if isValidId(entryId) &&
+        isAdmin() &&
+        isValidFinancialLedgerEntry(incoming()) &&
+        incoming().entryId == existing().entryId &&
+        incoming().orderId == existing().orderId &&
+        incoming().customerId == existing().customerId &&
+        incoming().merchantId == existing().merchantId &&
+        incoming().merchantOwnerId == existing().merchantOwnerId &&
+        incoming().grossAmount == existing().grossAmount &&
+        incoming().itemSubtotal == existing().itemSubtotal &&
+        incoming().platformCommission == existing().platformCommission &&
+        incoming().merchantPayable == existing().merchantPayable &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(entryId) && isAdmin() && existing().isDemo == true;
     }
 
     match /serviceAreas/{areaId} {

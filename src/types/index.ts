@@ -2,6 +2,28 @@ export type UserRole = 'customer' | 'merchant' | 'delivery_partner' | 'super_adm
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
+export type DeliveryMode = 'zingo_partner' | 'store_self_delivery';
+
+export type SubscriptionStatus = 'trial' | 'active' | 'expired' | 'payment_failed';
+
+export type CategoryVisibility = 'all_merchants' | 'selected_merchants';
+
+export type UnitType = 'weight' | 'volume' | 'count' | 'other';
+
+export type ImageSourceType = 'preset' | 'upload' | 'url';
+
+export type SettlementStatus =
+  | 'pending'
+  | 'eligible'
+  | 'scheduled'
+  | 'processing'
+  | 'completed'
+  | 'failed'
+  | 'on_hold'
+  | 'reversed';
+
+export type AddressVerificationStatus = 'verified' | 'verified_locality' | 'pending_verification';
+
 export type OrderStatus =
   | 'pending'
   | 'accepted'
@@ -43,6 +65,12 @@ export interface MerchantProfile {
   gstNumber?: string;
   approvalStatus: ApprovalStatus;
   rejectionReason?: string;
+  approvedAt?: unknown;
+  trialStartAt?: unknown;
+  trialEndAt?: unknown;
+  subscriptionStatus?: SubscriptionStatus;
+  currentPlan?: string;
+  latestSubscriptionId?: string;
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -62,6 +90,9 @@ export interface DeliveryPartnerProfile {
   isOnline: boolean;
   currentLat?: number;
   currentLng?: number;
+  zoneName?: string;
+  city?: string;
+  isSimulatedLocation?: boolean;
   activeAssignmentId?: string;
   completedDeliveries: number;
   totalEarnings: number;
@@ -78,9 +109,19 @@ export interface Shop {
   description?: string;
   address: string;
   area: string;
+  locality?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  serviceablePincodes?: string[];
+  addressVerificationStatus?: AddressVerificationStatus;
+  preciseAddressPending?: boolean;
   lat: number;
   lng: number;
   deliveryRadiusKm: number;
+  deliveryMode?: DeliveryMode;
+  deliveryAvailable?: boolean;
+  selfDeliveryFee?: number;
   isOpen: boolean;
   openTime: string;
   closeTime: string;
@@ -89,6 +130,8 @@ export interface Shop {
   reviewCount?: number;
   imageUrl?: string;
   approvalStatus: ApprovalStatus;
+  trialEndAt?: unknown;
+  subscriptionStatus?: SubscriptionStatus;
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -100,11 +143,48 @@ export interface Category {
   slug: string;
   description?: string;
   iconName?: string;
+  parentCategoryId?: string;
+  visibility?: CategoryVisibility;
+  allowedMerchantIds?: string[];
+  requestedByMerchantId?: string;
   sortOrder: number;
   isActive: boolean;
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
+}
+
+export interface CategoryRequest {
+  requestId: string;
+  merchantId: string;
+  merchantOwnerId: string;
+  merchantName: string;
+  shopId?: string;
+  requestedName: string;
+  description?: string;
+  suggestedParentCategoryId?: string;
+  iconName?: string;
+  imageUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  visibility: CategoryVisibility;
+  allowedMerchantIds?: string[];
+  assignedParentCategoryId?: string;
+  approvedCategoryId?: string;
+  adminNotes?: string;
+  reviewedBy?: string;
+  reviewedAt?: unknown;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface ProductImageMetadata {
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  width?: number;
+  height?: number;
+  storagePath?: string;
 }
 
 export interface Product {
@@ -117,10 +197,17 @@ export interface Product {
   name: string;
   description?: string;
   imageUrl?: string;
+  imageSourceType?: ImageSourceType;
+  imageMetadata?: ProductImageMetadata;
+  galleryImages?: string[];
   sellingPrice: number;
   mrp: number;
   discountPercent?: number;
   unit: string;
+  packSize?: number;
+  unitType?: UnitType;
+  isCustomPackSize?: boolean;
+  customUnitLabel?: string;
   stockQuantity: number;
   isAvailable: boolean;
   dietaryType: DietaryType;
@@ -136,6 +223,8 @@ export interface CartItem {
   productId: string;
   name: string;
   unit: string;
+  packSize?: number;
+  unitType?: UnitType;
   sellingPrice: number;
   mrp: number;
   imageUrl?: string;
@@ -173,6 +262,8 @@ export interface OrderItemSnapshot {
   productId: string;
   name: string;
   unit: string;
+  packSize?: number;
+  unitType?: UnitType;
   unitPrice: number;
   mrp: number;
   quantity: number;
@@ -206,6 +297,10 @@ export interface Order {
   shopAddress?: string;
   shopLat?: number;
   shopLng?: number;
+  deliveryMode?: DeliveryMode;
+  selfDeliveryStaffName?: string;
+  selfDeliveryStaffPhone?: string;
+  selfDeliveryDispatchedAt?: unknown;
   deliveryPartnerId?: string;
   deliveryPartnerOwnerId?: string;
   deliveryPartnerName?: string;
@@ -217,6 +312,11 @@ export interface Order {
   platformFee: number;
   tax: number;
   total: number;
+  merchantPayable?: number;
+  platformCommission?: number;
+  refundAmount?: number;
+  settlementStatus?: SettlementStatus;
+  settlementId?: string;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
@@ -333,6 +433,26 @@ export interface Review {
   createdAt: unknown;
 }
 
+export interface UpiProfileConfig {
+  upiId: string;
+  displayName: string;
+  qrUrl?: string;
+  isActive: boolean;
+  notes?: string;
+}
+
+export interface PlatformUpiConfig {
+  subscriptionUpi: UpiProfileConfig;
+  customerOrderUpi: UpiProfileConfig;
+  settlementConfig: {
+    settlementMode: string;
+    payoutWindowHours: number;
+    payoutReferencePrefix: string;
+    isActive: boolean;
+    notes?: string;
+  };
+}
+
 export interface PlatformSettings {
   settingId: string;
   deliveryFee: number;
@@ -342,8 +462,63 @@ export interface PlatformSettings {
   commissionPercent: number;
   partnerBaseEarning: number;
   minOrderValue: number;
+  monthlySubscriptionPrice?: number;
+  trialDurationDays?: number;
+  onlinePaymentsEnabled?: boolean;
+  autoSettlementsEnabled?: boolean;
+  upiConfig?: PlatformUpiConfig;
   announcementBanner?: string;
   updatedBy?: string;
+  updatedAt: unknown;
+}
+
+export interface MerchantSubscription {
+  subscriptionId: string;
+  merchantId: string;
+  merchantOwnerId: string;
+  merchantName?: string;
+  planCode: string;
+  planPriceInr: number;
+  status: SubscriptionStatus | 'pending_verification';
+  trialStartAt?: unknown;
+  trialEndAt?: unknown;
+  periodStartAt?: unknown;
+  periodEndAt?: unknown;
+  paymentReference?: string;
+  verifiedByAdmin?: boolean;
+  notes?: string;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface FinancialLedgerEntry {
+  entryId: string;
+  orderId: string;
+  customerId: string;
+  merchantId: string;
+  merchantOwnerId: string;
+  shopId: string;
+  shopName: string;
+  deliveryMode: DeliveryMode;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  grossAmount: number;
+  itemSubtotal: number;
+  discount: number;
+  deliveryFee: number;
+  platformFee: number;
+  tax: number;
+  platformCommission: number;
+  merchantPayable: number;
+  refundAmount: number;
+  settlementStatus: SettlementStatus;
+  payoutReference?: string;
+  settlementScheduledAt?: unknown;
+  settledAt?: unknown;
+  notes?: string;
+  isDemo?: boolean;
+  createdAt: unknown;
   updatedAt: unknown;
 }
 

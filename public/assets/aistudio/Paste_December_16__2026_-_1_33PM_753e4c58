@@ -1,0 +1,1520 @@
+# ZINGO – UNIFIED MASTER ENHANCEMENT AND BUG FIX PROMPT
+
+## EXISTING APPLICATION ONLY – PRESERVE ALL WORKING FUNCTIONALITY
+
+You are working on the existing ZINGO Quick Delivery application.
+
+Act as a senior full-stack developer, Firebase architect, database engineer, security specialist, payment integration architect and QA engineer.
+
+Your task is to implement all the enhancements, business logic improvements, demo data and bug fixes specified in this document.
+
+THIS IS AN ENHANCEMENT PROJECT, NOT A REBUILD.
+
+The existing application already contains four connected interfaces:
+
+1. Customer App
+2. Store App
+3. Delivery App
+4. Admin Panel
+
+The application already has an established design, authentication, Firebase integration, database structures, product catalogue, cart, checkout, order management and other functionality.
+
+Your responsibility is to extend the existing application without disrupting its working features.
+
+==================================================
+1. PROJECT CONFIGURATION
+==================================================
+
+Application: ZINGO
+
+GitHub repository:
+https://github.com/jeetendrak/Zingo
+
+GitHub owner:
+jeetendrak
+
+Repository:
+Zingo
+
+Production branch:
+main
+
+Firebase project:
+zingo-app-007
+
+Firebase Console:
+https://console.firebase.google.com/project/zingo-app-007/overview
+
+Super Admin:
+jeetendrakulkarni1@gmail.com
+
+Hosting:
+Vercel Hobby
+
+Development:
+Google AI Studio and Visual Studio Code.
+
+Technology:
+Preserve the existing React, TypeScript, Vite and Firebase implementation.
+
+GitHub is the single source of truth.
+
+Do not create a new repository, duplicate application or unnecessary branches.
+
+==================================================
+2. NON-NEGOTIABLE EXISTING FUNCTIONALITY PRESERVATION
+==================================================
+
+These instructions take priority over all implementation decisions.
+
+1. Do not rebuild the application from scratch.
+2. Do not replace the existing application architecture.
+3. Do not change the existing technology stack.
+4. Do not redesign unrelated screens.
+5. Do not remove existing features, routes, menus, components or buttons.
+6. Do not replace existing working authentication.
+7. Do not replace existing order management.
+8. Do not replace existing Firebase integration.
+9. Do not delete existing Firestore collections or documents.
+10. Do not reset or recreate the database.
+11. Do not overwrite existing customer, merchant or admin records.
+12. Do not simplify existing working business logic.
+13. Do not weaken Firestore security rules.
+14. Do not introduce unnecessary dependencies.
+15. Do not enable paid services or billing.
+16. Do not use mock data to replace actual application functionality.
+17. Do not change unrelated files.
+18. Do not silently overwrite changes made in VS Code or GitHub.
+
+All requested changes are additions, enhancements or targeted bug fixes.
+
+Where an existing feature already performs part of the requested functionality, extend it instead of replacing it.
+
+Maintain backward compatibility with existing database records.
+
+==================================================
+3. INITIAL PROJECT INSPECTION
+==================================================
+
+Before modifying any files, inspect the existing implementation.
+
+Review:
+
+- Project structure.
+- Authentication and user roles.
+- Customer dashboard.
+- Store dashboard.
+- Delivery dashboard.
+- Admin dashboard.
+- Location and serviceability logic.
+- Product management.
+- Category management.
+- Cart and checkout.
+- Order creation service.
+- Inventory management.
+- Delivery assignment.
+- OTP verification.
+- Subscription functionality, if present.
+- Payment configuration, if present.
+- Firestore collections.
+- Firestore security rules.
+- Firebase configuration.
+- Existing GitHub synchronization.
+
+Identify the precise files and functions responsible for each requested change.
+
+Prepare a change plan.
+
+Do not replace existing components without understanding their current responsibilities.
+
+==================================================
+4. CUSTOMER LOGIN AND ROLE REDIRECTION BUG FIX
+==================================================
+
+CURRENT ISSUE:
+
+Normal customers sometimes see:
+
+"Super Admin Access Required"
+
+This is incorrect.
+
+Implement proper role-based redirection using the existing authentication system.
+
+EXPECTED BEHAVIOUR:
+
+SUPER ADMIN:
+jeetendrakulkarni1@gmail.com
+
+Redirect to:
+/admin
+
+APPROVED STORE OWNER:
+
+Redirect to:
+/store
+
+APPROVED DELIVERY PARTNER:
+
+Redirect to:
+/delivery
+
+NORMAL CUSTOMER:
+
+Redirect to:
+/customer
+
+NEW CUSTOMER:
+
+Create or initialize a normal customer profile securely and redirect to:
+/customer
+
+IMPORTANT:
+
+- A normal customer must never see the Super Admin access message during ordinary login.
+- Do not change existing login providers.
+- Do not grant administrator access through frontend email comparison alone.
+- Use trusted role claims or protected role records.
+- Customers cannot change their own roles.
+- Store owners cannot assign themselves administrative privileges.
+- Delivery partners cannot assign themselves administrative privileges.
+- Preserve existing accounts and permissions.
+
+If a customer manually opens /admin, show an unauthorized access page with Go to Customer Store and Switch Account options.
+
+==================================================
+5. CUSTOMER LOCATION-BASED STORE AND PRODUCT FILTERING
+==================================================
+
+CURRENT BUG:
+
+When a customer selects Pune, Bengaluru stores and products are also displayed.
+
+Correct the existing location filtering logic.
+
+LOCATION SOURCES:
+
+- GPS location.
+- Manually selected location.
+- Saved default address.
+- Customer-selected PIN code.
+
+Store records should use:
+
+- Store ID.
+- Merchant ID.
+- Full address.
+- Locality.
+- City.
+- State.
+- PIN code.
+- Latitude.
+- Longitude.
+- Delivery radius or serviceable PIN codes.
+- Active status.
+- Approval status.
+- Opening status.
+
+CUSTOMER CATALOGUE LOGIC:
+
+When a customer selects a delivery address:
+
+1. Identify the selected address.
+2. Identify stores that serve that location.
+3. Filter products according to eligible stores.
+4. Exclude unavailable stores.
+5. Exclude closed stores.
+6. Exclude unapproved stores.
+7. Exclude unavailable and out-of-stock products.
+8. Refresh the catalogue when location changes.
+9. Validate serviceability again during checkout.
+
+Apply location filtering to:
+
+- Homepage.
+- Store listings.
+- Categories.
+- Product listings.
+- Search.
+- Recommendations.
+- Cart.
+- Checkout.
+
+IMPORTANT:
+
+- Never use a hardcoded Bengaluru fallback.
+- Never show all stores when location filtering fails.
+- Do not display products that cannot be delivered to the selected address.
+- Show a clear message if no stores are available.
+- Preserve existing Bengaluru records.
+- Do not delete or modify existing store data unnecessarily.
+
+Use configured service areas and appropriate geospatial filtering.
+
+==================================================
+6. MERCHANT DELIVERY FULFILMENT MODE
+==================================================
+
+Add a delivery preference to the existing Store Dashboard.
+
+MERCHANT MUST BE ABLE TO SELECT:
+
+OPTION A: STORE SELF DELIVERY
+
+The merchant handles delivery using its own delivery staff.
+
+Features:
+
+- Merchant receives orders.
+- Merchant assigns its own delivery staff.
+- Merchant updates preparation status.
+- Merchant confirms handover.
+- Merchant updates delivery progress.
+- Customer can view delivery status.
+- Customer OTP verification is required for final delivery.
+- Merchant can view active and completed deliveries.
+
+OPTION B: ZINGO DELIVERY PARTNER
+
+The existing ZINGO delivery partner system handles fulfilment.
+
+Workflow:
+
+- Merchant accepts order.
+- Merchant prepares order.
+- Merchant completes packing.
+- Merchant marks order ready for pickup.
+- Approved delivery partner receives assignment.
+- Partner accepts.
+- Partner picks up.
+- Partner delivers.
+- Customer confirms delivery through OTP.
+
+STORE SETTINGS:
+
+Add:
+
+- Delivery fulfilment mode.
+- Estimated preparation time.
+- Delivery availability.
+- Store delivery operating hours.
+- Delivery charge configuration, subject to admin policy.
+
+Merchants may change their preferred mode only when no conflicting active deliveries exist.
+
+Every new order must store a snapshot of the selected delivery mode.
+
+Existing orders must not be changed.
+
+Do not combine the two fulfilment workflows within a single order.
+
+==================================================
+7. MERCHANT SEVEN-DAY FREE TRIAL AND SUBSCRIPTION
+==================================================
+
+BUSINESS REQUIREMENT:
+
+Every newly approved merchant receives seven days of free platform access.
+
+After seven days, the merchant must activate a subscription to continue accepting new orders.
+
+INITIAL PLAN:
+
+Monthly subscription:
+₹500/month.
+
+Make subscription pricing configurable from the Admin Panel.
+
+ON MERCHANT APPROVAL:
+
+Record:
+
+- approvedAt.
+- trialStartAt.
+- trialEndAt.
+- subscriptionStatus.
+- Current plan.
+
+Set trialEndAt exactly seven days after trialStartAt.
+
+Allow normal merchant operations during the trial.
+
+AFTER TRIAL EXPIRY:
+
+- Mark trial as expired.
+- Disable accepting new customer orders.
+- Show subscription renewal screen.
+- Preserve merchant login.
+- Preserve products.
+- Preserve inventory.
+- Preserve existing orders.
+- Preserve financial records.
+- Allow access to subscription history and payment information.
+
+Do not delete or suspend the merchant account.
+
+SUBSCRIPTION SCREEN:
+
+Display:
+
+- Free trial duration.
+- Trial start date.
+- Trial expiry date.
+- Monthly subscription price.
+- Current subscription status.
+- Payment status.
+- Next renewal date.
+- Renew Subscription button.
+
+PAYMENT VERIFICATION:
+
+Only activate a subscription after trusted payment verification.
+
+Prevent duplicate subscription activation.
+
+Record:
+
+- Transaction reference.
+- Payment provider.
+- Amount.
+- Payment timestamp.
+- Subscription period.
+- Expiry timestamp.
+
+Do not treat a button click, uploaded screenshot or customer-entered transaction reference as verified payment.
+
+Enforce expiry using backend/database validation.
+
+Use a scheduled job only if an eligible no-cost execution mechanism is available. Otherwise, enforce expiry on every protected merchant operation and update the status when accessed.
+
+Admin must be able to view trial, active, expired and failed-payment merchants.
+
+==================================================
+8. ADMIN UPI PAYMENT CONFIGURATION
+==================================================
+
+Add a new section to the existing Admin Panel:
+
+Admin → Payment Settings → UPI Configuration.
+
+Allow admin to configure:
+
+- UPI ID/VPA.
+- Business display name.
+- UPI QR code.
+- Payment purpose.
+- Active/inactive status.
+- Subscription payment settings.
+- Customer payment settings.
+- Settlement provider configuration.
+
+Keep the following payment purposes logically separate:
+
+1. Merchant subscriptions.
+2. Customer orders.
+3. Merchant settlements.
+
+A static UPI QR code or UPI intent is not proof of payment.
+
+Do not mark a payment successful based solely on a screenshot or user-entered transaction ID.
+
+Use trusted payment-provider verification where configured.
+
+Keep private provider credentials server-side.
+
+Do not expose secrets in VITE_ variables or GitHub.
+
+Do not activate paid services without explicit authorization.
+
+If a suitable free payment option is unavailable, keep the integration ready but disabled.
+
+==================================================
+9. CUSTOMER PAYMENTS AND AUTOMATIC MERCHANT SETTLEMENT
+==================================================
+
+BUSINESS REQUIREMENT:
+
+ZINGO should support centralized customer payment collection and next-day merchant settlement.
+
+DESIRED WORKFLOW:
+
+1. Customer places order.
+2. Customer selects an enabled payment method.
+3. Payment is processed by the configured ZINGO marketplace payment provider.
+4. Payment is verified.
+5. Order payment status is updated.
+6. Merchant payable amount is calculated.
+7. ZINGO commission is calculated.
+8. Applicable charges and refunds are accounted for.
+9. Merchant settlement is scheduled for the next eligible business day.
+10. Provider executes the merchant payout.
+11. Provider confirms the payout.
+12. Settlement record is updated.
+
+SETTLEMENT CALCULATION:
+
+Verified customer collection
+minus applicable refunds
+minus ZINGO commission
+minus agreed merchant-borne charges
+equals merchant payable.
+
+Maintain an immutable financial ledger.
+
+SETTLEMENT STATUSES:
+
+- pending
+- eligible
+- scheduled
+- processing
+- completed
+- failed
+- on_hold
+- reversed
+
+ADMIN SETTLEMENT DASHBOARD:
+
+Display:
+
+- Total collections.
+- Merchant payable.
+- ZINGO commission.
+- Pending settlements.
+- Scheduled settlements.
+- Completed settlements.
+- Failed settlements.
+- Refund adjustments.
+- Transaction references.
+
+TARGET:
+
+Next eligible business day, subject to provider settlement schedules, banking holidays and provider policies.
+
+CRITICAL:
+
+A normal UPI ID or personal bank account cannot be treated as an automatic marketplace settlement engine.
+
+Use an appropriately authorized payment provider that explicitly supports marketplace collections and merchant payouts.
+
+Do not build an unlicensed escrow or payment aggregation arrangement.
+
+Do not fabricate payment success or money transfers.
+
+Do not enable billing or paid payment services.
+
+If no suitable provider is configured, keep online collection and automated payout functionality disabled while preserving COD.
+
+COD collection and reconciliation must continue to work.
+
+==================================================
+10. MERCHANT CATEGORY REQUEST AND ADMIN APPROVAL
+==================================================
+
+Enhance the existing category dropdown.
+
+Add:
+
++ Request New Category
+
+MERCHANT CAN SUBMIT:
+
+- Category name.
+- Description.
+- Suggested parent category.
+- Optional image/icon.
+
+Save:
+
+- Request ID.
+- Merchant ID.
+- Store ID.
+- Requested category.
+- Request date.
+- Approval status.
+
+Statuses:
+
+- pending
+- approved
+- rejected
+
+ADMIN INTERFACE:
+
+Add:
+
+Admin → Category Requests.
+
+Admin can:
+
+- View pending requests.
+- Approve.
+- Reject.
+- Edit category name.
+- Assign parent category.
+- Set category visibility.
+- Select specific merchants.
+- Select all merchants.
+
+CATEGORY VISIBILITY OPTIONS:
+
+1. ALL MERCHANTS.
+2. SELECTED MERCHANTS.
+
+When selected merchants is chosen, display a merchant selection control.
+
+After approval:
+
+- Make the category available to assigned merchants.
+- Show it in their Add Product and Edit Product forms.
+- Do not show it to unauthorized merchants.
+- Keep existing categories unchanged.
+
+Merchants cannot publish products using pending or rejected categories.
+
+Prevent duplicate category requests and duplicate global category names where appropriate.
+
+Do not create a second category-management system.
+
+==================================================
+11. PRODUCT PACK SIZE AND UNIT SEPARATION
+==================================================
+
+CURRENT PROBLEM:
+
+The existing Add Product form combines Pack / Unit into one field.
+
+Replace only that field with two independent fields.
+
+FIELD A: PACK SIZE
+
+Dropdown:
+
+- 1
+- 25
+- 50
+- 100
+- Custom
+
+If Custom is selected, show numeric input.
+
+FIELD B: MEASUREMENT UNIT
+
+Dropdown:
+
+- mg
+- gms
+- kg
+- Ml
+- Ltr
+- Custom
+
+If Custom is selected, show a text input.
+
+EXAMPLES:
+
+Sugar: 1 kg
+Milk: 500 Ml
+Almonds: 100 gms
+Flour: 25 kg
+
+DATABASE:
+
+Store:
+
+packSize: numeric
+unit: standardized string
+unitType: weight / volume / count / other
+
+Store custom units separately.
+
+VALIDATION:
+
+- Pack size must be greater than zero.
+- Pack size must be numeric.
+- Custom unit cannot be empty.
+- Invalid values must be rejected.
+
+DISPLAY:
+
+Show formatted pack information in:
+
+- Customer product cards.
+- Product details.
+- Search results.
+- Cart.
+- Checkout.
+- Store product listings.
+- Order snapshots.
+
+Backward compatibility is compulsory.
+
+Existing products using the old combined field must continue working.
+
+Do not delete existing product data.
+
+==================================================
+12. PRODUCT IMAGE UPLOAD ENHANCEMENT
+==================================================
+
+Enhance the existing Image Preset or URL field.
+
+Do not remove the existing preset library.
+
+Provide three choices:
+
+1. Existing image preset.
+2. Upload new product image.
+3. Enter image URL.
+
+UPLOAD FUNCTIONALITY:
+
+- Select image.
+- Preview image.
+- Replace image.
+- Remove image.
+- Set primary image.
+
+Support:
+
+- JPG.
+- JPEG.
+- PNG.
+- WebP.
+
+Validate file size, file type and image dimensions where appropriate.
+
+Use Firebase Storage only if available under the existing Firebase billing configuration.
+
+If Storage requires an incompatible paid plan:
+
+- Do not enable billing.
+- Keep preset images working.
+- Keep URL images working.
+- Prepare a storage adapter for future eligible integration.
+- Do not store large image files in Firestore.
+
+Every image must be associated with its correct merchant and product.
+
+Never overwrite another merchant's image.
+
+Ensure newly added images display in the customer catalogue.
+
+==================================================
+13. CRITICAL FIRESTORE ORDER PLACEMENT BUG FIX
+==================================================
+
+CURRENT ERROR:
+
+Firestore reports:
+
+Missing or insufficient permissions.
+
+Authenticated user:
+
+jeetendrakulkarniai@gmail.com
+
+UID:
+
+oF3Ufbth00aZ4x3NvoZyepNWXSi1
+
+Operation:
+
+write
+
+Firestore path:
+
+orders/ord_idem_mxpp3cm0_jtkxpd
+
+This is a critical checkout bug.
+
+The customer has selected an address, product, coupon and COD payment method, but order placement fails.
+
+INVESTIGATE BEFORE MODIFYING RULES.
+
+Inspect:
+
+- Existing checkout component.
+- Order creation service.
+- Firestore transaction.
+- Orders collection.
+- Security rules.
+- Actual order document fields.
+- Inventory operations.
+- Coupon operations.
+- Idempotency records.
+- Additional transaction writes.
+
+Check:
+
+- request.auth.uid.
+- customerId.
+- Ownership conditions.
+- Required fields.
+- Field types.
+- Payment method validation.
+- Payment status validation.
+- Price calculations.
+- Transaction writes.
+- Idempotency permissions.
+- Nested collection permissions.
+
+Identify the exact denied operation.
+
+POSSIBLE CAUSES TO INVESTIGATE:
+
+- Customer order creation not permitted.
+- customerId mismatch.
+- Incorrect field names.
+- Missing required fields.
+- Role condition incorrectly requires admin or merchant access.
+- Transaction includes another unauthorized write.
+- Idempotency record rules are missing.
+- Order schema and security rules are inconsistent.
+
+IMPLEMENT A TARGETED FIX.
+
+Authenticated customers must be able to create valid orders belonging to themselves.
+
+Customers must not be able to:
+
+- Create orders for another user.
+- Manipulate product prices.
+- Manipulate totals.
+- Manipulate platform fees.
+- Set payment as paid.
+- Assign delivery partners.
+- Mark orders delivered.
+- Change inventory.
+- Change admin-controlled financial values.
+
+Use trusted price and fee calculations.
+
+Validate:
+
+- Product availability.
+- Store approval and availability.
+- Service area.
+- Stock.
+- Coupon validity.
+- Delivery fee.
+- Platform fee.
+- Total payable.
+
+Prevent duplicate orders through idempotency controls.
+
+Ensure a failed transaction does not partially deduct inventory.
+
+COD order creation must work.
+
+For COD, initialize payment status as pending/unpaid until actual cash collection is confirmed.
+
+SECURITY RULES:
+
+Use least-privilege access.
+
+Do not use:
+
+allow read, write: if true;
+
+Do not allow unrestricted authenticated writes.
+
+Add appropriate customer ownership and field validation.
+
+Test:
+
+- Customer can create valid order.
+- Customer cannot create order for another user.
+- Customer cannot alter totals.
+- Customer cannot mark payment paid.
+- Customer cannot mark order delivered.
+- Merchant cannot change customer ownership.
+- Delivery partner cannot modify unassigned orders.
+- Admin can monitor orders.
+- Valid COD checkout succeeds.
+
+Do not weaken security to make checkout work.
+
+==================================================
+14. ORDER FINANCIAL INTEGRITY
+==================================================
+
+Maintain reliable financial records.
+
+Store:
+
+- Item subtotal.
+- Coupon discount.
+- Delivery fee.
+- Platform fee.
+- Applicable taxes.
+- Total payable.
+- Payment method.
+- Payment status.
+- Merchant payable.
+- Platform commission.
+- Settlement status.
+
+Never trust frontend calculations alone.
+
+Use trusted calculations.
+
+Maintain immutable order item and address snapshots.
+
+Prevent duplicate coupon redemption.
+
+Do not deduct fees twice.
+
+==================================================
+15. PUNE DEMO MERCHANTS AND SHOPS
+==================================================
+
+Create five demo merchants and five linked demo shops using the exact following names and localities.
+
+These are demonstration records and must be clearly marked as demo data.
+
+SHOP 1:
+
+Name:
+M G Mart
+
+Location:
+Sus Gaon, Pune, Maharashtra.
+
+Business:
+Grocery and Daily Essentials.
+
+SHOP 2:
+
+Name:
+Dhanashree Super Market
+
+Location:
+Pashan, Pune, Maharashtra.
+
+Business:
+Supermarket and Household Essentials.
+
+SHOP 3:
+
+Name:
+Mamta Stationary
+
+Location:
+Sus Gaon, Pune, Maharashtra.
+
+Business:
+Stationery and School Supplies.
+
+SHOP 4:
+
+Name:
+Prasanna Market
+
+Location:
+Pashan, Pune, Maharashtra.
+
+Business:
+Grocery and Daily Essentials.
+
+SHOP 5:
+
+Name:
+Balaji Store
+
+Location:
+Sutarwadi, Pune, Maharashtra.
+
+Business:
+Grocery, Snacks and Household Products.
+
+IMPORTANT LOCATION REQUIREMENTS:
+
+Do not invent precise street addresses, PIN codes or GPS coordinates.
+
+Verify each PIN code and coordinates before saving.
+
+If exact information is unavailable:
+
+- Save the verified locality.
+- Mark the precise address or coordinates as pending.
+- Allow admin to update the information.
+- Do not pretend that a location is verified.
+
+Do not assume all five shops have the same PIN code.
+
+Each shop must have an independent service area.
+
+DEMO MERCHANT RECORDS:
+
+For each shop, create:
+
+- Unique merchant ID.
+- Unique shop ID.
+- Merchant owner profile.
+- Shop name.
+- Business category.
+- Description.
+- Locality.
+- City.
+- State.
+- PIN code, if verified.
+- Coordinates, if verified.
+- Service radius or serviceable PIN codes.
+- Opening hours.
+- Store status.
+- Delivery mode.
+- Subscription status.
+- Product catalogue.
+
+Mark all records using isDemo: true or the equivalent existing demo identification field.
+
+Do not overwrite existing real merchant accounts.
+
+Do not automatically approve real merchants.
+
+DEMO APPROVAL:
+
+In the development/demo environment:
+
+- Mark demo merchants approved.
+- Activate their stores.
+- Give them seven-day demo trial access.
+- Allow test orders.
+
+Do not grant these demo accounts super administrator privileges.
+
+==================================================
+16. PUNE DEMO DELIVERY PARTNERS
+==================================================
+
+Create five fictional demonstration delivery partner profiles.
+
+Use the following display names:
+
+1. Zingo Rider 01 – Baner Zone.
+2. Zingo Rider 02 – Aundh Zone.
+3. Zingo Rider 03 – Kothrud Zone.
+4. Zingo Rider 04 – Pashan Zone.
+5. Zingo Rider 05 – Viman Nagar Zone.
+
+These are demo identities.
+
+For each partner create:
+
+- Unique partner ID.
+- Demo name.
+- Unique demo email.
+- Clearly fictional test contact details.
+- Service area.
+- Vehicle type.
+- Approval status.
+- Availability.
+- Earnings summary.
+- Delivery history.
+- isDemo flag.
+
+Use secure demo account provisioning.
+
+Do not hardcode passwords in frontend code or GitHub.
+
+Do not use real people's personal details or phone numbers.
+
+Mark them approved and online only in the development/demo environment.
+
+They must only receive assignments when available and within the configured service area.
+
+GPS:
+
+Use clearly labelled simulated positions for demo testing only.
+
+Do not claim simulated coordinates are actual live GPS tracking.
+
+==================================================
+17. DEMO PRODUCT CATALOGUES
+==================================================
+
+Add at least 10–15 relevant products to each demo shop.
+
+Each shop must have its own catalogue.
+
+M G MART:
+
+Grocery and daily essentials.
+
+Examples:
+Rice, wheat flour, sugar, cooking oil, pulses, salt, spices, tea, biscuits, detergent, dishwashing liquid and packaged food.
+
+DHANASHREE SUPER MARKET:
+
+Supermarket and household essentials.
+
+Examples:
+Rice, flour, dairy, beverages, breakfast cereals, snacks, toiletries, cleaning products and household essentials.
+
+MAMTA STATIONARY:
+
+Stationery and school supplies.
+
+Examples:
+Notebooks, pens, pencils, erasers, sharpeners, geometry boxes, drawing books, crayons, sketch pens, rulers, files and school supplies.
+
+PRASANNA MARKET:
+
+Grocery and daily essentials.
+
+Examples:
+Vegetables, fruits, dairy, packaged food, pulses, cooking oil, snacks, beverages and household items.
+
+BALAJI STORE:
+
+Grocery, snacks and household products.
+
+Examples:
+Biscuits, chips, namkeen, beverages, chocolates, rice, flour, cleaning products and daily essentials.
+
+Every product must have:
+
+- Product ID.
+- Merchant ID.
+- Shop ID.
+- Name.
+- Description.
+- Category ID.
+- Selling price.
+- MRP.
+- Pack size.
+- Unit.
+- Stock quantity.
+- Availability.
+- Image reference or preset.
+- Dietary preference where applicable.
+- Popular flag.
+- Best seller flag.
+- isDemo flag.
+
+Use realistic INR demonstration prices and positive inventory.
+
+Do not reuse one shop's inventory for another.
+
+Do not publish products using unapproved categories.
+
+==================================================
+18. DEMO DELIVERY MODE CONFIGURATION
+==================================================
+
+Configure these initial test preferences:
+
+| Shop | Delivery mode |
+|---|---|
+| M G Mart | ZINGO Delivery Partner |
+| Dhanashree Super Market | Store Self Delivery |
+| Mamta Stationary | ZINGO Delivery Partner |
+| Prasanna Market | Store Self Delivery |
+| Balaji Store | ZINGO Delivery Partner |
+
+These are initial demo settings and must be changeable from the Store Dashboard.
+
+The order must retain the selected fulfilment mode.
+
+Mamta Stationary must have its own stationery categories and product catalogue.
+
+==================================================
+19. DEMO DATA MANAGEMENT IN ADMIN
+==================================================
+
+Add a demo-data management section to the existing Admin Panel.
+
+Allow authorized Super Admin to:
+
+- View demo merchants.
+- View demo shops.
+- View demo delivery partners.
+- View demo products.
+- View demo orders.
+- Identify demo records.
+- Reset demo orders.
+- Reset demo inventory when appropriate.
+- Reseed demo records.
+
+IMPORTANT:
+
+- Never delete real records during demo reset.
+- Only operate on explicitly marked demo records.
+- Use an idempotent seeding process.
+- Do not create duplicate merchants, shops, products or partners.
+- Do not run seeding automatically on every application startup.
+- Do not reset production customer or financial data.
+
+Use secure development-only seeding where appropriate.
+
+Document how demo accounts can be accessed securely.
+
+==================================================
+20. COMPLETE DEMO WORKFLOW
+==================================================
+
+Verify the complete order lifecycle using demo records.
+
+1. Customer selects a Pune location.
+2. Customer sees only eligible stores.
+3. Customer selects one demo shop.
+4. Customer browses products.
+5. Customer adds products to cart.
+6. Customer checks out.
+7. Customer selects COD for demonstration.
+8. Customer places test order.
+9. Correct merchant receives the order.
+10. Merchant accepts.
+11. Merchant prepares products.
+12. Merchant completes packing.
+13. Order becomes ready.
+14. Depending on fulfilment mode:
+    - Store Self Delivery starts, OR
+    - ZINGO delivery assignment starts.
+15. Correct demo delivery partner receives the assignment when required.
+16. Partner accepts and confirms pickup.
+17. Customer sees order progress.
+18. Delivery is verified through the appropriate OTP process.
+19. Order is completed.
+20. COD collection is recorded.
+21. Admin sees the complete order history.
+
+Do not create real payment transactions, real customer charges or actual merchant payouts during demo testing.
+
+All test orders must be clearly identified as demo orders.
+
+==================================================
+21. EXISTING FUNCTIONALITY PRESERVATION AND BACKWARD COMPATIBILITY
+==================================================
+
+After all enhancements, verify that existing features continue working.
+
+Preserve:
+
+- Customer authentication.
+- Store authentication.
+- Delivery authentication.
+- Admin authentication.
+- Customer homepage.
+- Existing catalogue.
+- Existing categories.
+- Existing products.
+- Existing product images.
+- Existing cart.
+- Existing coupon system.
+- Existing checkout.
+- Existing COD.
+- Existing order history.
+- Existing order tracking.
+- Existing delivery OTP.
+- Existing inventory operations.
+- Existing reports.
+- Existing notification system.
+- Existing merchant management.
+- Existing Firebase records.
+
+When adding new fields, provide sensible defaults for existing records.
+
+Do not require all old records to be manually recreated.
+
+Do not change existing order records merely to add a new feature.
+
+Use schema compatibility and controlled migration where needed.
+
+==================================================
+22. FREE-TIER AND SERVICE RESTRICTIONS
+==================================================
+
+The project must initially operate within the available free plans.
+
+Do not enable billing or paid subscriptions automatically.
+
+Check Firebase eligibility for:
+
+- Authentication providers.
+- Firestore.
+- Storage.
+- Cloud Functions.
+- FCM.
+
+Avoid mandatory dependencies on paid SMS, WhatsApp, masked calling, maps, email or payment gateways.
+
+If a requested feature requires a paid service:
+
+1. Do not activate it.
+2. Explain the limitation.
+3. Preserve the integration architecture.
+4. Provide a compatible alternative where possible.
+5. Wait for authorization before activating a paid service.
+
+COD and core order management must continue working.
+
+==================================================
+23. TESTING AND QUALITY ASSURANCE
+==================================================
+
+Testing is compulsory.
+
+CUSTOMER TESTS:
+
+- Normal customer login.
+- Correct role redirection.
+- Pune location filtering.
+- Bengaluru exclusion.
+- Location changes.
+- Product browsing.
+- Search.
+- Cart.
+- Coupon validation.
+- COD checkout.
+- Order creation.
+- Order tracking.
+- Order history.
+
+STORE TESTS:
+
+- Store authentication.
+- Merchant approval.
+- Seven-day trial.
+- Subscription expiry.
+- Subscription renewal.
+- Delivery mode selection.
+- Category requests.
+- Category approval visibility.
+- Product creation.
+- Product editing.
+- Pack/unit validation.
+- Product image selection/upload.
+- Inventory.
+
+DELIVERY TESTS:
+
+- Partner authentication.
+- Partner approval.
+- Online/offline.
+- Order assignment.
+- Pickup.
+- Delivery status.
+- OTP.
+- Cash collection.
+- Earnings.
+
+ADMIN TESTS:
+
+- Admin login.
+- Store management.
+- Merchant subscriptions.
+- Category requests.
+- Category visibility.
+- UPI configuration.
+- Payment status.
+- Settlement records.
+- Demo-data management.
+- Reports.
+
+SECURITY TESTS:
+
+- Customer data isolation.
+- Merchant data isolation.
+- Delivery partner data isolation.
+- Admin authorization.
+- Order ownership.
+- Financial field protection.
+- OTP security.
+- Inventory integrity.
+- Demo/live data separation.
+
+TECHNICAL TESTS:
+
+- TypeScript.
+- Existing test suite.
+- Relevant automated tests.
+- Firestore rules tests where available.
+- npm install.
+- npm run build.
+- Git diff review.
+
+Fix failures introduced by the changes.
+
+Do not claim a feature is tested unless the test was actually executed.
+
+==================================================
+24. GITHUB SYNCHRONIZATION AND CHANGE MANAGEMENT
+==================================================
+
+Existing repository:
+
+https://github.com/jeetendrak/Zingo
+
+Branch:
+main
+
+AI Studio must:
+
+- Inspect the latest repository version.
+- Preserve existing commits.
+- Pull the latest main before editing.
+- Avoid overwriting VS Code changes.
+- Push only verified intended changes.
+
+VS Code must remain synchronized with the same GitHub repository.
+
+Do not create another repository.
+
+Do not create unnecessary branches.
+
+Do not commit:
+
+- .env files.
+- Service account JSON.
+- Private keys.
+- Passwords.
+- Payment secrets.
+- Administrator provisioning secrets.
+
+After implementation:
+
+1. Review changed files.
+2. Review git diff.
+3. Check accidental deletions.
+4. Run tests.
+5. Run production build.
+6. Confirm secrets are not included.
+7. Commit intended changes.
+8. Push to main.
+9. Verify the remote commit.
+
+Do not claim GitHub synchronization unless it is verified.
+
+==================================================
+25. VERCEL DEPLOYMENT COMPATIBILITY
+==================================================
+
+Preserve compatibility with the existing Vercel deployment architecture.
+
+Project:
+zingo
+
+Repository:
+jeetendrak/Zingo
+
+Branch:
+main
+
+Do not create duplicate Vercel projects.
+
+Do not change hosting configuration unnecessarily.
+
+Ensure the application can be built with the existing build configuration.
+
+Do not deploy broken code.
+
+Do not expose private Firebase or payment credentials.
+
+Deployment will be handled after code validation and GitHub synchronization.
+
+==================================================
+26. FINAL ACCEPTANCE CRITERIA
+==================================================
+
+The enhancement work is considered complete only when:
+
+1. Existing application functionality remains intact.
+2. Normal customer login no longer shows the Super Admin access message.
+3. Customer location filtering correctly excludes Bengaluru when Pune is selected.
+4. Merchant can select Store Self Delivery or ZINGO Delivery Partner.
+5. Seven-day merchant trial works.
+6. ₹500 monthly subscription is configurable.
+7. Admin UPI configuration is available.
+8. Customer collection and merchant settlement architecture is ready.
+9. Payment verification is secure.
+10. Merchant category requests work.
+11. Admin can approve categories for selected merchants or all merchants.
+12. Pack size and measurement unit are separate.
+13. Product images support presets, URLs and eligible uploads.
+14. The Firestore order permission error is fixed at its actual root cause.
+15. COD order placement works.
+16. Five specified Pune demo shops are created.
+17. Five demo delivery partners are created.
+18. Each demo shop has its own catalogue.
+19. Demo records are isolated from real records.
+20. Both delivery fulfilment workflows work.
+21. Security rules remain restrictive.
+22. Production build succeeds.
+23. Existing GitHub repository is synchronized.
+
+==================================================
+27. FINAL COMPLETION REPORT
+==================================================
+
+Provide a report containing:
+
+A. Existing functionality preservation.
+
+B. Files inspected.
+
+C. Files modified.
+
+D. Customer login fix.
+
+E. Location filtering fix.
+
+F. Merchant delivery mode.
+
+G. Subscription implementation.
+
+H. Admin UPI configuration.
+
+I. Customer payment and settlement integration status.
+
+J. Category approval system.
+
+K. Pack/unit implementation.
+
+L. Product image implementation.
+
+M. Firestore order permission error:
+- Actual root cause.
+- Exact fix.
+- Rules modified.
+- Successful test result.
+
+N. Pune demo ecosystem:
+- Five merchants.
+- Five shops.
+- Five delivery partners.
+- Product counts.
+- Service-area configuration.
+- Demo account access instructions.
+
+O. Tests executed and actual results.
+
+P. Production build result.
+
+Q. GitHub commit and push status.
+
+R. Features requiring external provider configuration or paid services.
+
+FINAL INSTRUCTION:
+
+Do not rebuild ZINGO.
+
+Do not replace existing functionality.
+
+Do not remove working features.
+
+Do not delete existing data.
+
+Implement only the enhancements and targeted bug fixes in this document.
+
+Preserve backward compatibility.
+
+Maintain security.
+
+Respect the free-plan requirement.
+
+Use the existing Firebase project and GitHub repository.
+
+Test every affected feature.
+
+Deliver a stable, integrated and maintainable ZINGO application.

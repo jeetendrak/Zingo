@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Mail, ShieldCheck, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -10,15 +10,19 @@ interface AuthScreenProps {
   portalTitle?: string;
   portalSubtitle?: string;
   allowEmailAuth?: boolean;
+  redirectOnAuth?: boolean;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   portalTitle = 'Welcome to ZINGO',
   portalSubtitle = 'Sign in with your verified Google or email account to continue.',
   allowEmailAuth = true,
+  redirectOnAuth = false,
 }) => {
   const {
     user,
+    authReady,
+    roleHomeRoute,
     needsEmailVerification,
     loginWithGoogle,
     loginWithEmail,
@@ -28,6 +32,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     logout,
   } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
 
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
@@ -35,6 +40,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (redirectOnAuth && authReady && user && user.emailVerified) {
+      navigate(roleHomeRoute, { replace: true });
+    }
+  }, [redirectOnAuth, authReady, user, roleHomeRoute, navigate]);
 
   const handleGoogle = async () => {
     setBusy(true);

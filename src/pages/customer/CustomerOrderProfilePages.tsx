@@ -32,6 +32,7 @@ import { useCart } from '../../contexts/CartContext';
 import { useNotifications } from '../../contexts/NotificationContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
+import { formatProductPack } from '../../utils/productUnits';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap, type MapMarker } from '../../components/common/LeafletMap';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
@@ -341,11 +342,19 @@ export const CustomerActiveTrackingPage: React.FC = () => {
               />
             </div>
 
-            {order.deliveryPartnerName && (
+            {(order.deliveryPartnerName || order.selfDeliveryStaffName) && (
               <div className="mt-4 flex items-center justify-between rounded-xl bg-[#F8F9F5] px-4 py-3 text-xs">
                 <div>
-                  <p className="font-bold text-[#172019]">Rider: {order.deliveryPartnerName}</p>
-                  <p className="text-neutral-500">Assigned for express delivery</p>
+                  <p className="font-bold text-[#172019]">
+                    {order.deliveryMode === 'store_self_delivery'
+                      ? `Store Staff: ${order.selfDeliveryStaffName || 'Store Runner'}`
+                      : `Rider: ${order.deliveryPartnerName}`}
+                  </p>
+                  <p className="text-neutral-500">
+                    {order.deliveryMode === 'store_self_delivery'
+                      ? `Self-delivery by store${order.selfDeliveryStaffPhone ? ` · ${order.selfDeliveryStaffPhone}` : ''}`
+                      : 'Assigned ZINGO delivery partner'}
+                  </p>
                 </div>
                 <span className="font-mono font-bold text-[#16A34A]">
                   COD {formatCurrency(order.total)}
@@ -517,7 +526,7 @@ export const CustomerOrderDetailsPage: React.FC = () => {
               <div>
                 <p className="font-semibold text-[#172019]">{item.name}</p>
                 <p className="text-xs text-neutral-500">
-                  {item.unit} × {item.quantity} ({formatCurrency(item.unitPrice)} each)
+                  {formatProductPack(item)} × {item.quantity} ({formatCurrency(item.unitPrice)} each)
                 </p>
               </div>
               <span className="font-mono font-bold text-[#172019] tabular-nums">
@@ -839,7 +848,7 @@ export const CustomerProfilePage: React.FC = () => {
           </div>
         </Link>
         <Link
-          to="/merchant"
+          to="/store"
           className="flex items-center gap-3 rounded-2xl border border-black/8 bg-white p-4 hover:border-[#16A34A]"
         >
           <Store className="h-5 w-5 text-[#172019]" />

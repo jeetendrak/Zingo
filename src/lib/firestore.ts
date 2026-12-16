@@ -15,11 +15,13 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { createAppNotification, isLowStockQuantity, triggerLowStockRefillAlert } from './alerts';
+import { isShopSubscriptionExpired } from '../utils/locationFilter';
 import type {
   Address,
   CartItem,
   Coupon,
   DeliveryAssignment,
+  DeliveryMode,
   DeliveryPartnerProfile,
   Order,
   OrderAddressSnapshot,
@@ -27,6 +29,7 @@ import type {
   OrderStatus,
   PlatformSettings,
   Product,
+  SettlementStatus,
   Shop,
 } from '../types';
 
@@ -39,7 +42,11 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   commissionPercent: 12,
   partnerBaseEarning: 40,
   minOrderValue: 49,
-  announcementBanner: '10-minute delivery across active ZINGO zones · Use code SAVE20 on orders ₹99+',
+  monthlySubscriptionPrice: 500,
+  trialDurationDays: 7,
+  onlinePaymentsEnabled: false,
+  autoSettlementsEnabled: false,
+  announcementBanner: '10-minute delivery across active Pune zones · Use code SAVE20 on orders ₹99+',
   updatedAt: null,
 };
 
@@ -73,12 +80,15 @@ export interface CalculatedTotals {
   platformFee: number;
   tax: number;
   total: number;
+  platformCommission: number;
+  merchantPayable: number;
 }
 
 export function calculateOrderTotals(
   items: Array<{ unitPrice: number; quantity: number }>,
   settings: PlatformSettings,
-  coupon?: Coupon | null
+  coupon?: Coupon | null,
+  shop?: Pick<Shop, 'deliveryMode' | 'selfDeliveryFee'> | null
 ): CalculatedTotals {
   const itemSubtotal = Math.round(
     items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0) * 100
@@ -96,10 +106,15 @@ export function calculateOrderTotals(
   }
 
   const afterDiscount = Math.max(0, itemSubtotal - discount);
+  const effectiveBaseDeliveryFee =
+    shop?.deliveryMode === 'store_self_delivery' && typeof shop.selfDeliveryFee === 'number'
+      ? shop.selfDeliveryFee
+      : settings.deliveryFee;
+
   const deliveryFee =
     afterDiscount >= settings.freeDeliveryThreshold || afterDiscount === 0
       ? 0
-      : settings.deliveryFee;
+      : effectiveBaseDeliveryFee;
   const platformFee = afterDiscount > 0 ? settings.platformFee : 0;
   const tax =
     settings.taxRatePercent > 0
@@ -107,14 +122,31 @@ export function calculateOrderTotals(
       : 0;
   const total = Math.round((afterDiscount + deliveryFee + platformFee + tax) * 100) / 100;
 
-  return { itemSubtotal, discount, deliveryFee, platformFee, tax, total };
+  const commissionPercent = Math.max(0, Math.min(50, settings.commissionPercent ?? 12));
+  const platformCommission = Math.round(((afterDiscount * commissionPercent) / 100) * 100) / 100;
+  const selfDeliveryShare = shop?.deliveryMode === 'store_self_delivery' ? deliveryFee : 0;
+  const merchantPayable = Math.max(
+    0,
+    Math.round((afterDiscount - platformCommission + selfDeliveryShare) * 100) / 100
+  );
+
+  return {
+    itemSubtotal,
+    discount,
+    deliveryFee,
+    platformFee,
+    tax,
+    total,
+    platformCommission,
+    merchantPayable,
+  };
 }
 
 export async function fetchPlatformSettings(): Promise<PlatformSettings> {
   try {
     const snap = await getDoc(doc(db, 'settings', 'platform'));
     if (snap.exists()) {
-      return snap.data() as PlatformSettings;
+      return { ...DEFAULT_PLATFORM_SETTINGS, ...(snap.data() as PlatformSettings) };
     }
     return DEFAULT_PLATFORM_SETTINGS;
   } catch {
@@ -182,6 +214,12 @@ export async function placeOrderTransaction(params: {
       if (shop.approvalStatus !== 'approved' || !shop.isOpen) {
         throw new Error(`${shop.name} is currently closed or unavailable.`);
       }
+      if (shop.deliveryAvailable === false) {
+        throw new Error(`${shop.name} has temporarily paused deliveries.`);
+      }
+      if (isShopSubscriptionExpired(shop)) {
+        throw new Error(`${shop.name} is not currently accepting new orders (subscription renewal pending).`);
+      }
 
       const productSnapshots: Array<{ ref: ReturnType<typeof doc>; product: Product; quantity: number }> = [];
       for (const item of params.cartItems) {
@@ -204,6 +242,8 @@ export async function placeOrderTransaction(params: {
         productId: product.productId,
         name: product.name,
         unit: product.unit,
+        ...(typeof product.packSize === 'number' ? { packSize: product.packSize } : {}),
+        ...(product.unitType ? { unitType: product.unitType } : {}),
         unitPrice: product.sellingPrice,
         mrp: product.mrp,
         quantity,
@@ -211,15 +251,13 @@ export async function placeOrderTransaction(params: {
         imageUrl: product.imageUrl || '',
       }));
 
-      const totals = calculateOrderTotals(immutableItems, settings, couponDoc);
+      const totals = calculateOrderTotals(immutableItems, settings, couponDoc, shop);
       if (totals.itemSubtotal < settings.minOrderValue) {
         throw new Error(`Minimum order value is ₹${settings.minOrderValue}.`);
       }
 
-      const merchantSnap = await tx.get(doc(db, 'merchants', shop.merchantId));
-      const merchantEmail = merchantSnap.exists()
-        ? ((merchantSnap.data() as { email?: string }).email || '')
-        : '';
+      const deliveryMode: DeliveryMode =
+        shop.deliveryMode === 'store_self_delivery' ? 'store_self_delivery' : 'zingo_partner';
 
       const lowStockCrossings: Array<{ product: Product; nextStock: number }> = [];
 
@@ -236,6 +274,7 @@ export async function placeOrderTransaction(params: {
       }
 
       const expiresAt = Timestamp.fromDate(new Date(Date.now() + 2 * 60 * 60 * 1000));
+      const initialSettlementStatus: SettlementStatus = 'pending';
       const orderPayload: Record<string, unknown> = {
         orderId,
         idempotencyKey: safeKey,
@@ -248,6 +287,7 @@ export async function placeOrderTransaction(params: {
         shopAddress: shop.address,
         shopLat: shop.lat,
         shopLng: shop.lng,
+        deliveryMode,
         items: immutableItems,
         itemSubtotal: totals.itemSubtotal,
         discount: totals.discount,
@@ -255,6 +295,10 @@ export async function placeOrderTransaction(params: {
         platformFee: totals.platformFee,
         tax: totals.tax,
         total: totals.total,
+        merchantPayable: totals.merchantPayable,
+        platformCommission: totals.platformCommission,
+        refundAmount: 0,
+        settlementStatus: initialSettlementStatus,
         paymentMethod: 'COD',
         paymentStatus: 'pending',
         orderStatus: 'pending',
@@ -267,6 +311,7 @@ export async function placeOrderTransaction(params: {
       if (params.customerPhone) orderPayload.customerPhone = params.customerPhone;
       if (params.deliveryInstructions) orderPayload.deliveryInstructions = params.deliveryInstructions;
       if (couponDoc && totals.discount > 0) orderPayload.couponCode = couponDoc.code;
+      if (shop.isDemo) orderPayload.isDemo = true;
 
       const secretRef = doc(db, 'orderSecrets', orderId);
       tx.set(orderRef, orderPayload);
@@ -281,6 +326,34 @@ export async function placeOrderTransaction(params: {
         createdAt: serverTimestamp(),
       });
 
+      const entryId = `led_${orderId}`;
+      tx.set(doc(db, 'financialLedger', entryId), {
+        entryId,
+        orderId,
+        customerId: user.uid,
+        merchantId: shop.merchantId,
+        merchantOwnerId: shop.ownerId,
+        shopId: shop.shopId,
+        shopName: shop.name,
+        deliveryMode,
+        paymentMethod: 'COD',
+        paymentStatus: 'pending',
+        grossAmount: totals.total,
+        itemSubtotal: totals.itemSubtotal,
+        discount: totals.discount,
+        deliveryFee: totals.deliveryFee,
+        platformFee: totals.platformFee,
+        tax: totals.tax,
+        platformCommission: totals.platformCommission,
+        merchantPayable: totals.merchantPayable,
+        refundAmount: 0,
+        settlementStatus: initialSettlementStatus,
+        notes: 'COD order placed; settlement eligible upon delivery confirmation.',
+        ...(shop.isDemo ? { isDemo: true } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
       const cartRef = doc(db, 'carts', user.uid);
       tx.set(cartRef, {
         userId: user.uid,
@@ -293,7 +366,6 @@ export async function placeOrderTransaction(params: {
         otpCode,
         alreadyExisted: false,
         merchantOwnerId: shop.ownerId,
-        merchantEmail,
         shop,
         shopName: shop.name,
         total: totals.total,
@@ -327,7 +399,7 @@ export async function placeOrderTransaction(params: {
               product: item.product,
               nextStock: item.nextStock,
               shop: result.shop,
-              recipientEmail: result.merchantEmail,
+              recipientEmail: '',
             });
           } catch {
             // Do not fail customer checkout if alert dispatch fails
@@ -349,6 +421,9 @@ export async function claimOrderAsPartner(
   order: Order,
   partner: DeliveryPartnerProfile
 ): Promise<string> {
+  if (order.deliveryMode === 'store_self_delivery') {
+    throw new Error('This order is fulfilled directly by Store Self Delivery.');
+  }
   const user = auth.currentUser;
   if (!user) throw new Error('Authentication required');
   const settings = await fetchPlatformSettings();
@@ -360,6 +435,9 @@ export async function claimOrderAsPartner(
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists()) throw new Error('Order no longer exists.');
       const freshOrder = orderSnap.data() as Order;
+      if (freshOrder.deliveryMode === 'store_self_delivery') {
+        throw new Error('This order uses Store Self Delivery and cannot be claimed by ZINGO riders.');
+      }
       if (freshOrder.orderStatus !== 'ready_for_pickup' || freshOrder.deliveryPartnerId) {
         throw new Error('This order has already been claimed by another partner.');
       }
@@ -387,6 +465,7 @@ export async function claimOrderAsPartner(
         codAmountToCollect: order.total,
         partnerLat: partner.currentLat ?? order.shopLat ?? 18.5362,
         partnerLng: partner.currentLng ?? order.shopLng ?? 73.7927,
+        ...(order.isDemo ? { isDemo: true } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -513,6 +592,98 @@ export async function verifyOtpAndCompleteDelivery(
   }
 }
 
+export async function assignSelfDeliveryStaff(
+  order: Order,
+  staffName: string,
+  staffPhone: string
+): Promise<void> {
+  const cleanName = staffName.trim();
+  const cleanPhone = staffPhone.trim();
+  if (cleanName.length < 2 || cleanPhone.length < 6) {
+    throw new Error('Enter valid delivery staff name and phone number.');
+  }
+  try {
+    await updateDoc(doc(db, 'orders', order.orderId), {
+      orderStatus: 'assigned',
+      selfDeliveryStaffName: cleanName,
+      selfDeliveryStaffPhone: cleanPhone,
+      selfDeliveryDispatchedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await createAppNotification({
+      userId: order.customerId,
+      title: 'Store Delivery Staff Assigned',
+      message: `${order.shopName} assigned ${cleanName} (${cleanPhone}) to deliver your order.`,
+      type: 'delivery',
+      relatedOrderId: order.orderId,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${order.orderId}`);
+  }
+}
+
+export async function updateSelfDeliveryStatus(
+  order: Order,
+  nextStatus: 'picked_up' | 'out_for_delivery'
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'orders', order.orderId), {
+      orderStatus: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await createAppNotification({
+      userId: order.customerId,
+      title: nextStatus === 'picked_up' ? 'Dispatched by Store' : 'Out for Delivery',
+      message:
+        nextStatus === 'picked_up'
+          ? `${order.selfDeliveryStaffName || order.shopName} has left the store with your order.`
+          : `${order.selfDeliveryStaffName || order.shopName} is arriving soon. Keep your 4-digit OTP ready.`,
+      type: 'delivery',
+      relatedOrderId: order.orderId,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `orders/${order.orderId}`);
+  }
+}
+
+export async function verifyOtpAndCompleteSelfDelivery(
+  order: Order,
+  submittedOtp: string
+): Promise<void> {
+  const cleanOtp = submittedOtp.trim();
+  if (!/^[0-9]{4}$/.test(cleanOtp)) {
+    throw new Error('Please enter a valid 4-digit OTP.');
+  }
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'orderSecrets', order.orderId), {
+      used: true,
+      submittedOtp: cleanOtp,
+    });
+    batch.update(doc(db, 'orders', order.orderId), {
+      orderStatus: 'delivered',
+      paymentStatus: 'collected',
+      otpVerified: true,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await createAppNotification({
+      userId: order.customerId,
+      title: 'Order Delivered',
+      message: `Your order from ${order.shopName} was delivered by store staff (${order.selfDeliveryStaffName || 'Store Team'}).`,
+      type: 'order',
+      relatedOrderId: order.orderId,
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('Missing or insufficient permissions') || msg.includes('PERMISSION_DENIED')) {
+      throw new Error('Invalid, expired, or already-used delivery OTP. Ask the customer for their 4-digit code.');
+    }
+    throw error;
+  }
+}
+
 export async function updateMerchantOrderStatus(
   order: Order,
   nextStatus: Extract<OrderStatus, 'accepted' | 'rejected' | 'preparing' | 'ready_for_pickup'>,
@@ -532,7 +703,7 @@ export async function updateMerchantOrderStatus(
       accepted: 'Order Accepted by Store',
       rejected: 'Order Rejected by Store',
       preparing: 'Packing Your Items',
-      ready_for_pickup: 'Ready for Pickup',
+      ready_for_pickup: order.deliveryMode === 'store_self_delivery' ? 'Ready for Store Dispatch' : 'Ready for Pickup',
     };
     const notifId = createId('ntf');
     await setDoc(doc(db, 'notifications', notifId), {

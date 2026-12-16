@@ -28,6 +28,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useCustomerCatalog } from '../../hooks/useCustomerCatalog';
 import { seedDemoEcosystem } from '../../services/seedService';
 import { estimateDeliveryMins, formatCurrency, haversineDistanceKm } from '../../utils/geo';
+import { filterServiceableShopsAndProducts } from '../../utils/locationFilter';
 import { ProductCard } from '../../components/customer/ProductCard';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/common/StateViews';
 import type { Order } from '../../types';
@@ -51,7 +52,7 @@ export const CustomerHomePage: React.FC = () => {
   const { user, isAdmin } = useAuth();
   const { selectedLocation, recentlyViewedIds } = useCart();
   const { showToast } = useToast();
-  const { shops, categories, products, coupons, settings, loading, error, reload } =
+  const { shops, categories, products, coupons, serviceAreas, settings, loading, error, reload } =
     useCustomerCatalog();
   const [seeding, setSeeding] = useState(false);
   const [frequentIds, setFrequentIds] = useState<string[]>([]);
@@ -93,51 +94,56 @@ export const CustomerHomePage: React.FC = () => {
     };
   }, [user]);
 
-  const shopMap = useMemo(() => new Map(shops.map((s) => [s.shopId, s])), [shops]);
+  const { eligibleShops: nearbyShops, eligibleProducts, eligibleShopMap: shopMap } = useMemo(
+    () =>
+      filterServiceableShopsAndProducts({
+        shops,
+        products,
+        selectedLocation,
+        serviceAreas,
+      }),
+    [shops, products, selectedLocation, serviceAreas]
+  );
 
-  const nearbyShops = useMemo(() => {
-    return [...shops]
-      .map((s) => ({
-        shop: s,
-        distanceKm: haversineDistanceKm(selectedLocation.lat, selectedLocation.lng, s.lat, s.lng),
-      }))
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [shops, selectedLocation.lat, selectedLocation.lng]);
+  const visibleCategories = useMemo(() => {
+    const activeCatIds = new Set(eligibleProducts.map((p) => p.categoryId));
+    return categories.filter((c) => activeCatIds.has(c.categoryId));
+  }, [categories, eligibleProducts]);
 
   const popularProducts = useMemo(
-    () => products.filter((p) => p.isPopular).slice(0, 8),
-    [products]
+    () => eligibleProducts.filter((p) => p.isPopular).slice(0, 8),
+    [eligibleProducts]
   );
 
   const bestSellers = useMemo(
-    () => products.filter((p) => p.isBestSeller).slice(0, 8),
-    [products]
+    () => eligibleProducts.filter((p) => p.isBestSeller).slice(0, 8),
+    [eligibleProducts]
   );
 
   const specialOffers = useMemo(
     () =>
-      [...products]
+      [...eligibleProducts]
         .filter((p) => p.mrp > p.sellingPrice)
         .sort((a, b) => (b.mrp - b.sellingPrice) / b.mrp - (a.mrp - a.sellingPrice) / a.mrp)
         .slice(0, 8),
-    [products]
+    [eligibleProducts]
   );
 
   const recentlyViewed = useMemo(
     () =>
       recentlyViewedIds
-        .map((id) => products.find((p) => p.productId === id))
+        .map((id) => eligibleProducts.find((p) => p.productId === id))
         .filter((p): p is NonNullable<typeof p> => Boolean(p))
         .slice(0, 6),
-    [recentlyViewedIds, products]
+    [recentlyViewedIds, eligibleProducts]
   );
 
   const frequentlyOrdered = useMemo(
     () =>
       frequentIds
-        .map((id) => products.find((p) => p.productId === id))
+        .map((id) => eligibleProducts.find((p) => p.productId === id))
         .filter((p): p is NonNullable<typeof p> => Boolean(p)),
-    [frequentIds, products]
+    [frequentIds, eligibleProducts]
   );
 
   const handleSeedDemo = async () => {
@@ -187,7 +193,7 @@ export const CustomerHomePage: React.FC = () => {
           <div className="flex flex-col justify-between bg-[#FFD600] p-6 sm:p-8 lg:col-span-7">
             <div>
               <p className="text-xs font-bold tracking-wide text-[#172019]/80">
-                Express Hyperlocal Delivery · {selectedLocation.label}
+                Express Hyperlocal Delivery · {selectedLocation.label} ({selectedLocation.city})
               </p>
               <h1 className="mt-2 font-display text-3xl font-extrabold tracking-tight text-[#172019] sm:text-4xl [text-wrap:balance]">
                 Fresh groceries and late-night essentials in 10 minutes.
@@ -226,28 +232,36 @@ export const CustomerHomePage: React.FC = () => {
         </div>
       </section>
 
-      {shops.length === 0 && products.length === 0 ? (
+      {nearbyShops.length === 0 ? (
         <EmptyState
-          title="No active stores in this environment yet"
-          description="Stores and products appear here once merchants are approved or development demo data is seeded by the Super Admin."
+          title={`No serviceable stores in ${selectedLocation.label} (${selectedLocation.city})`}
+          description={`Only verified stores open and delivering within ${selectedLocation.city} (${selectedLocation.pincode || 'your selected pin'}) are shown here. Change your delivery pin or seed the Pune demo ecosystem as Super Admin.`}
           action={
-            isAdmin ? (
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={handleSeedDemo}
-                className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
-              >
-                {seeding ? 'Seeding Demo Ecosystem...' : 'Seed Demo Stores & 88 Grocery Products'}
-              </button>
-            ) : (
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <Link
-                to="/merchant"
-                className="rounded-xl bg-[#172019] px-5 py-2.5 text-sm font-semibold text-white"
+                to="/customer/location"
+                className="rounded-xl bg-[#FFD600] px-5 py-2.5 text-sm font-bold text-[#172019]"
               >
-                Register a Merchant Store
+                Change Delivery Location
               </Link>
-            )
+              {isAdmin ? (
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={handleSeedDemo}
+                  className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+                >
+                  {seeding ? 'Seeding Pune Ecosystem...' : 'Seed Pune Demo Stores & Products'}
+                </button>
+              ) : (
+                <Link
+                  to="/store"
+                  className="rounded-xl bg-[#172019] px-5 py-2.5 text-sm font-semibold text-white"
+                >
+                  Register a Merchant Store
+                </Link>
+              )}
+            </div>
           }
         />
       ) : (
@@ -264,7 +278,7 @@ export const CustomerHomePage: React.FC = () => {
               </Link>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-              {categories.slice(0, 12).map((cat) => {
+              {visibleCategories.slice(0, 12).map((cat) => {
                 const IconComp = (cat.iconName && CATEGORY_ICONS[cat.iconName]) || Package;
                 return (
                   <Link

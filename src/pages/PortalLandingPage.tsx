@@ -55,8 +55,14 @@ export const PortalLandingPage: React.FC = () => {
             <Link to="/admin" className="hover:text-[#172019] whitespace-nowrap shrink-0">Admin</Link>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <PWAInstallButton />
+            <Link
+              to="/login"
+              className="rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50 whitespace-nowrap shrink-0"
+            >
+              Sign In
+            </Link>
             <Link
               to="/customer"
               className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#15803D] whitespace-nowrap shrink-0"
@@ -88,7 +94,7 @@ export const PortalLandingPage: React.FC = () => {
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
-                to="/merchant"
+                to="/store"
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-black/12 bg-white px-5 py-3 text-sm font-semibold text-[#172019] hover:bg-neutral-50"
               >
                 Partner With ZINGO

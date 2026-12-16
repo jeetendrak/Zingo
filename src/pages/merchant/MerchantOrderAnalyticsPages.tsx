@@ -1,25 +1,43 @@
 import React, { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bike,
   CheckCircle2,
   ClipboardCheck,
+  CreditCard,
   Package,
   ShieldCheck,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { updateMerchantOrderStatus } from '../../lib/firestore';
+import {
+  assignSelfDeliveryStaff,
+  createId,
+  updateMerchantOrderStatus,
+  updateSelfDeliveryStatus,
+  verifyOtpAndCompleteSelfDelivery,
+} from '../../lib/firestore';
+import { formatProductPack } from '../../utils/productUnits';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { EmptyState } from '../../components/common/StateViews';
-import type { MerchantProfile, Order, Product } from '../../types';
+import type {
+  MerchantProfile,
+  MerchantSubscription,
+  Order,
+  PlatformSettings,
+  Product,
+  Shop,
+} from '../../types';
 
 export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
+  const location = useLocation();
+  const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const [tab, setTab] = useState<'incoming' | 'active' | 'history'>('incoming');
 
   const filtered = orders.filter((o) => {
@@ -65,7 +83,7 @@ export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) =>
               className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-black/8 bg-white p-5"
             >
               <div>
-                <div className="flex items-center gap-2 text-xs text-neutral-500">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
                   <span className="font-mono font-bold text-[#172019]">
                     #{order.orderId.slice(-6).toUpperCase()}
                   </span>
@@ -74,6 +92,12 @@ export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) =>
                   <span>·</span>
                   <span className="font-bold capitalize text-[#16A34A]">
                     {order.orderStatus.replace(/_/g, ' ')}
+                  </span>
+                  <span>·</span>
+                  <span className="font-semibold text-[#172019]">
+                    {order.deliveryMode === 'store_self_delivery'
+                      ? 'Store Self Delivery'
+                      : 'ZINGO Rider'}
                   </span>
                 </div>
                 <p className="mt-1 font-display text-base font-bold text-[#172019]">
@@ -92,7 +116,7 @@ export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) =>
                   <p className="text-[11px] text-neutral-500">{order.paymentMethod}</p>
                 </div>
                 <Link
-                  to={`/merchant/orders/${order.orderId}`}
+                  to={`${basePath}/orders/${order.orderId}`}
                   className="rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
                 >
                   Open Order
@@ -106,13 +130,24 @@ export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) =>
   );
 };
 
-export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders }) => {
+export const MerchantOrderDetailsPage: React.FC<{
+  orders: Order[];
+  shop?: Shop | null;
+  isSubscriptionExpired?: boolean;
+}> = ({ orders, shop, isSubscriptionExpired = false }) => {
   const { orderId } = useParams<{ orderId: string }>();
+  const location = useLocation();
+  const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const { showToast } = useToast();
   const [packedItems, setPackedItems] = useState<Record<string, boolean>>({});
   const [rejectReason, setRejectReason] = useState('');
   const [showReject, setShowReject] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // Store Self Delivery (Option A) controls
+  const [staffName, setStaffName] = useState('');
+  const [staffPhone, setStaffPhone] = useState('');
+  const [otpInput, setOtpInput] = useState('');
 
   const order = orders.find((o) => o.orderId === orderId);
 
@@ -121,11 +156,18 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
   }
 
   const allPacked = order.items.every((item) => packedItems[item.productId]);
+  const isSelfDeliveryOrder =
+    order.deliveryMode === 'store_self_delivery' ||
+    (!order.deliveryMode && shop?.deliveryMode === 'store_self_delivery');
 
   const handleStatus = async (
     next: 'accepted' | 'rejected' | 'preparing' | 'ready_for_pickup',
     reason?: string
   ) => {
+    if (next === 'accepted' && isSubscriptionExpired) {
+      showToast('error', 'Subscription expired', 'Renew your plan to accept new orders.');
+      return;
+    }
     setBusy(true);
     try {
       await updateMerchantOrderStatus(order, next, reason);
@@ -138,9 +180,43 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
     }
   };
 
+  const handleAssignSelfStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staffName.trim() || !staffPhone.trim()) {
+      showToast('error', 'Staff details required', 'Enter delivery runner name and phone number.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await assignSelfDeliveryStaff(order, staffName.trim(), staffPhone.trim());
+      showToast('success', 'Store runner assigned', `${staffName.trim()} is marked Out for Delivery.`);
+    } catch (err) {
+      showToast('error', 'Assignment failed', err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSelfOtpComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpInput.trim().length !== 4) {
+      showToast('error', 'Invalid OTP', 'Enter the 4-digit OTP shown on the customer order screen.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await verifyOtpAndCompleteSelfDelivery(order, otpInput.trim());
+      showToast('success', 'Order Delivered!', `COD ${formatCurrency(order.total)} confirmed via OTP.`);
+    } catch (err) {
+      showToast('error', 'OTP verification failed', err instanceof Error ? err.message : 'Check OTP.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <Link to="/merchant/orders" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+      <Link to={`${basePath}/orders`} className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
         <ArrowLeft className="h-3.5 w-3.5" />
         Back to Orders
       </Link>
@@ -149,7 +225,8 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/8 pb-4">
           <div>
             <p className="font-mono text-xs text-neutral-500">
-              ORDER #{order.orderId.slice(-6).toUpperCase()}
+              ORDER #{order.orderId.slice(-6).toUpperCase()} ·{' '}
+              {isSelfDeliveryOrder ? 'Option A · Store Self Delivery' : 'Option B · ZINGO Partner'}
             </p>
             <h1 className="mt-1 font-display text-2xl font-extrabold text-[#172019]">
               {order.customerName}
@@ -196,7 +273,7 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
                         {item.name}
                       </p>
                       <p className="text-xs text-neutral-500">
-                        {item.unit} × <strong className="text-[#172019]">{item.quantity}</strong>
+                        {formatProductPack(item)} × <strong className="text-[#172019]">{item.quantity}</strong>
                       </p>
                     </div>
                   </div>
@@ -213,12 +290,12 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
             <>
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || isSubscriptionExpired}
                 onClick={() => handleStatus('accepted')}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                Accept Order
+                {isSubscriptionExpired ? 'Renew Plan to Accept' : 'Accept Order'}
               </button>
               <button
                 type="button"
@@ -251,7 +328,11 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
               className="inline-flex items-center gap-2 rounded-xl bg-[#172019] px-5 py-2.5 text-xs font-bold text-white hover:bg-black disabled:opacity-50"
             >
               <Package className="h-4 w-4" />
-              {allPacked ? 'Mark Ready for Rider Pickup' : 'Mark Ready for Pickup (Check items)'}
+              {isSelfDeliveryOrder
+                ? 'Mark Packed & Ready for Store Dispatch'
+                : allPacked
+                ? 'Mark Ready for Rider Pickup'
+                : 'Mark Ready for Pickup (Check items)'}
             </button>
           )}
         </div>
@@ -287,31 +368,324 @@ export const MerchantOrderDetailsPage: React.FC<{ orders: Order[] }> = ({ orders
         )}
       </div>
 
-      {/* Dispatch Handover Card */}
-      <div className="rounded-2xl border border-black/8 bg-white p-6">
-        <div className="flex items-center gap-2 font-display text-base font-bold text-[#172019]">
-          <Bike className="h-5 w-5 text-[#16A34A]" />
-          <h2>Dispatch & Rider Handover</h2>
-        </div>
-        {order.deliveryPartnerName ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#F8F9F5] p-4 text-sm">
-            <div>
-              <p className="font-bold text-[#172019]">Assigned Partner: {order.deliveryPartnerName}</p>
-              <p className="text-xs text-neutral-500">
-                Hand over sealed bags and confirm pickup. Rider collects COD {formatCurrency(order.total)} at customer door with 4-digit OTP.
+      {/* Isolated Option A vs Option B Fulfilment Control */}
+      {isSelfDeliveryOrder ? (
+        <div className="rounded-2xl border border-black/8 bg-white p-6 space-y-4">
+          <div className="flex items-center gap-2 font-display text-base font-bold text-[#172019]">
+            <Truck className="h-5 w-5 text-[#16A34A]" />
+            <h2>Store Self-Delivery Fulfilment (Option A)</h2>
+          </div>
+
+          <p className="text-xs text-neutral-600">
+            This order is isolated from the external ZINGO delivery partner queue. Assign your store delivery staff and confirm customer OTP upon doorstep handover.
+          </p>
+
+          {order.selfDeliveryStaffName && (
+            <div className="rounded-xl bg-[#F8F9F5] p-3.5 text-xs">
+              <p className="font-bold text-[#172019]">
+                Assigned Staff: {order.selfDeliveryStaffName} ({order.selfDeliveryStaffPhone})
               </p>
             </div>
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#16A34A]">
-              <ShieldCheck className="h-4 w-4" />
-              Verified Dispatch
-            </span>
+          )}
+
+          {order.orderStatus === 'ready_for_pickup' && (
+            <form onSubmit={handleAssignSelfStaff} className="grid gap-3 rounded-xl border border-black/10 bg-[#F8F9F5] p-4 sm:grid-cols-3">
+              <input
+                type="text"
+                required
+                value={staffName}
+                onChange={(e) => setStaffName(e.target.value)}
+                placeholder="Store Runner Name"
+                className="rounded-xl border border-black/12 bg-white px-3 py-2 text-sm"
+              />
+              <input
+                type="tel"
+                required
+                value={staffPhone}
+                onChange={(e) => setStaffPhone(e.target.value)}
+                placeholder="Runner Phone"
+                className="rounded-xl border border-black/12 bg-white px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+              >
+                {busy ? 'Dispatching...' : 'Assign & Mark Out for Delivery'}
+              </button>
+            </form>
+          )}
+
+          {order.orderStatus === 'picked_up' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => updateSelfDeliveryStatus(order, 'out_for_delivery')}
+              className="rounded-xl bg-[#172019] px-5 py-2.5 text-xs font-bold text-white"
+            >
+              Mark Out for Delivery
+            </button>
+          )}
+
+          {['picked_up', 'out_for_delivery'].includes(order.orderStatus) && (
+            <form onSubmit={handleSelfOtpComplete} className="flex flex-col gap-3 rounded-xl border-2 border-[#16A34A] bg-[#16A34A]/5 p-4 sm:flex-row">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="Customer 4-digit OTP"
+                className="flex-1 rounded-xl border border-black/15 bg-white px-4 py-2.5 text-center font-mono text-lg font-bold tracking-[0.25em]"
+              />
+              <button
+                type="submit"
+                disabled={busy || otpInput.length !== 4}
+                className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+              >
+                {busy ? 'Verifying...' : `Verify OTP & Complete (${formatCurrency(order.total)} COD)`}
+              </button>
+            </form>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-black/8 bg-white p-6">
+          <div className="flex items-center gap-2 font-display text-base font-bold text-[#172019]">
+            <Bike className="h-5 w-5 text-[#16A34A]" />
+            <h2>Dispatch & Rider Handover (Option B)</h2>
           </div>
-        ) : (
-          <p className="mt-2 text-xs text-neutral-600">
-            {order.orderStatus === 'ready_for_pickup'
-              ? 'Order is live in the Delivery Partner queue. Waiting for an online rider to claim pickup.'
-              : 'Mark order Ready for Pickup when packing is complete to broadcast it to nearby ZINGO riders.'}
+          {order.deliveryPartnerName ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#F8F9F5] p-4 text-sm">
+              <div>
+                <p className="font-bold text-[#172019]">Assigned Partner: {order.deliveryPartnerName}</p>
+                <p className="text-xs text-neutral-500">
+                  Hand over sealed bags and confirm pickup. Rider collects COD {formatCurrency(order.total)} at customer door with 4-digit OTP.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-[#16A34A]">
+                <ShieldCheck className="h-4 w-4" />
+                Verified Dispatch
+              </span>
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-neutral-600">
+              {order.orderStatus === 'ready_for_pickup'
+                ? 'Order is live in the ZINGO Delivery Partner queue. Waiting for an online rider to claim pickup.'
+                : 'Mark order Ready for Pickup when packing is complete to broadcast it to nearby ZINGO riders.'}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const MerchantSubscriptionPage: React.FC<{
+  merchant: MerchantProfile | null;
+  shop: Shop | null;
+  orders: Order[];
+  subscriptions: MerchantSubscription[];
+  platformSettings: PlatformSettings;
+  isSubscriptionExpired: boolean;
+  trialDaysRemaining: number | null;
+}> = ({
+  merchant,
+  shop,
+  orders,
+  subscriptions,
+  platformSettings,
+  isSubscriptionExpired,
+  trialDaysRemaining,
+}) => {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const [txRef, setTxRef] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!merchant || !shop || !user) {
+    return <EmptyState title="Store profile required" description="Complete merchant registration first." />;
+  }
+
+  const deliveredOrders = orders.filter((o) => o.orderStatus === 'delivered');
+  const grossDelivered = deliveredOrders.reduce((s, o) => s + o.total, 0);
+  const totalCommission = deliveredOrders.reduce((s, o) => s + (o.platformCommission || 0), 0);
+  const netPayable = deliveredOrders.reduce((s, o) => s + (o.merchantPayable ?? o.itemSubtotal), 0);
+  const monthlyPrice = platformSettings.monthlySubscriptionPrice || 500;
+  const subUpi = platformSettings.upiConfig?.subscriptionUpi;
+  const hasPendingRenewal = subscriptions.some((s) => s.status === 'pending_verification');
+
+  const handleSubmitRenewalRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const subscriptionId = createId('sub');
+      await setDoc(doc(db, 'merchantSubscriptions', subscriptionId), {
+        subscriptionId,
+        merchantId: merchant.merchantId,
+        merchantOwnerId: user.uid,
+        merchantName: merchant.businessName,
+        planCode: 'monthly_500',
+        planPriceInr: monthlyPrice,
+        status: 'pending_verification',
+        verifiedByAdmin: false,
+        ...(txRef.trim() ? { paymentReference: txRef.trim() } : {}),
+        notes: `Manual UPI renewal submitted for store ${shop.name}`,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setTxRef('');
+      showToast(
+        'success',
+        'Renewal request submitted',
+        'Admin must verify your UPI transaction before your subscription is marked Active.'
+      );
+    } catch (err) {
+      showToast('error', 'Request failed', err instanceof Error ? err.message : 'Unable to submit.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const currentStatus = isSubscriptionExpired
+    ? 'expired'
+    : shop.subscriptionStatus || merchant.subscriptionStatus || 'trial';
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <h1 className="font-display text-2xl font-bold text-[#172019]">
+        Subscription Plan & Settlement Ledger
+      </h1>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="rounded-2xl border border-black/8 bg-white p-5">
+          <p className="text-xs font-semibold text-neutral-500">Current Plan Status</p>
+          <p
+            className={`mt-2 font-display text-2xl font-extrabold capitalize ${
+              currentStatus === 'active' || currentStatus === 'trial'
+                ? 'text-[#16A34A]'
+                : 'text-red-600'
+            }`}
+          >
+            {currentStatus.replace(/_/g, ' ')}
           </p>
+          <p className="mt-1 text-xs text-neutral-500">
+            {currentStatus === 'trial' && trialDaysRemaining !== null
+              ? `${trialDaysRemaining} day(s) left in 7-day free trial`
+              : `Standard plan: ${formatCurrency(monthlyPrice)}/month`}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-black/8 bg-white p-5">
+          <p className="text-xs font-semibold text-neutral-500">Trial / Plan Window</p>
+          <p className="mt-2 text-xs font-semibold text-[#172019]">
+            Started: {formatDateTime(merchant.trialStartAt)}
+          </p>
+          <p className="mt-1 text-xs font-semibold text-[#172019]">
+            Ends: {formatDateTime(shop.trialEndAt || merchant.trialEndAt)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-black/8 bg-white p-5">
+          <p className="text-xs font-semibold text-neutral-500">Delivered Net Payable</p>
+          <p className="mt-2 font-mono text-2xl font-extrabold text-[#16A34A]">
+            {formatCurrency(netPayable)}
+          </p>
+          <p className="mt-1 text-xs text-neutral-500">
+            Gross {formatCurrency(grossDelivered)} · Commission {formatCurrency(totalCommission)}
+          </p>
+        </div>
+      </div>
+
+      {/* Renewal Section */}
+      <div className="rounded-2xl border border-black/8 bg-white p-6 space-y-4">
+        <div className="flex items-center gap-2 font-display text-base font-bold text-[#172019]">
+          <CreditCard className="h-5 w-5 text-[#16A34A]" />
+          <h2>Monthly Renewal ({formatCurrency(monthlyPrice)} / month)</h2>
+        </div>
+
+        <div className="rounded-xl border border-black/10 bg-[#F8F9F5] p-4 text-xs text-neutral-700 space-y-1">
+          <p className="font-bold text-[#172019]">ZINGO Subscription UPI Instructions</p>
+          {subUpi?.upiId && subUpi.isActive !== false ? (
+            <>
+              <p>
+                Pay <strong>{formatCurrency(monthlyPrice)}</strong> to UPI ID:{' '}
+                <strong className="font-mono text-[#16A34A]">{subUpi.upiId}</strong> (
+                {subUpi.displayName || 'ZINGO Platform'})
+              </p>
+              {subUpi.notes && <p>{subUpi.notes}</p>}
+            </>
+          ) : (
+            <p>
+              Platform Subscription UPI ID is not configured yet by Super Admin. You may still submit a renewal verification request below.
+            </p>
+          )}
+          <p className="text-amber-800 font-medium pt-1">
+            Note: Submitting a reference does NOT activate your plan instantly. Super Admin verifies payment before activating your monthly cycle.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmitRenewalRequest} className="flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[220px]">
+            <label className="mb-1 block text-xs font-semibold">
+              UPI Transaction / UTR Reference (Optional)
+            </label>
+            <input
+              type="text"
+              value={txRef}
+              onChange={(e) => setTxRef(e.target.value)}
+              placeholder="e.g., UTR432198765432"
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 font-mono text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={submitting || hasPendingRenewal}
+            className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+          >
+            {hasPendingRenewal
+              ? 'Renewal Pending Admin Verification'
+              : submitting
+              ? 'Submitting...'
+              : 'Submit Renewal Verification Request'}
+          </button>
+        </form>
+
+        {subscriptions.length > 0 && (
+          <div className="border-t border-black/8 pt-4">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+              Subscription History
+            </h3>
+            <div className="mt-2 divide-y divide-black/6 text-xs">
+              {subscriptions.map((sub) => (
+                <div key={sub.subscriptionId} className="flex flex-wrap justify-between gap-2 py-2.5">
+                  <div>
+                    <span className="font-mono font-bold text-[#172019]">
+                      {sub.planCode} · {formatCurrency(sub.planPriceInr)}
+                    </span>
+                    {sub.paymentReference && (
+                      <span className="ml-2 font-mono text-neutral-500">
+                        Ref: {sub.paymentReference}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-neutral-500">{formatDateTime(sub.createdAt)}</span>
+                    <span
+                      className={`font-bold capitalize ${
+                        sub.status === 'active' || sub.status === 'trial'
+                          ? 'text-[#16A34A]'
+                          : sub.status === 'pending_verification'
+                          ? 'text-amber-700'
+                          : 'text-red-600'
+                      }`}
+                    >
+                      {sub.status.replace(/_/g, ' ')}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
     </div>

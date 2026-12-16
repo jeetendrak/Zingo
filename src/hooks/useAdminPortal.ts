@@ -12,10 +12,13 @@ import { useAuth } from '../contexts/AuthContext';
 import type {
   AuditLog,
   Category,
+  CategoryRequest,
   Coupon,
   DeliveryAssignment,
   DeliveryPartnerProfile,
+  FinancialLedgerEntry,
   MerchantProfile,
+  MerchantSubscription,
   Order,
   PlatformSettings,
   Product,
@@ -45,10 +48,13 @@ export function useAdminPortal() {
   const [partners, setPartners] = useState<DeliveryPartnerProfile[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoryRequests, setCategoryRequests] = useState<CategoryRequest[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [serviceAreas, setServiceAreas] = useState<ServiceArea[]>([]);
   const [assignments, setAssignments] = useState<DeliveryAssignment[]>([]);
+  const [merchantSubscriptions, setMerchantSubscriptions] = useState<MerchantSubscription[]>([]);
+  const [financialLedger, setFinancialLedger] = useState<FinancialLedgerEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<PlatformSettings>(DEFAULT_PLATFORM_SETTINGS);
   const [loading, setLoading] = useState(true);
@@ -92,14 +98,25 @@ export function useAdminPortal() {
       onSnapshot(query(collection(db, 'shops'), limit(100)), (snap) => {
         setShops(snap.docs.map((d) => d.data() as Shop));
       }),
-      onSnapshot(query(collection(db, 'categories'), limit(50)), (snap) => {
+      onSnapshot(query(collection(db, 'categories'), limit(80)), (snap) => {
         setCategories(
           snap.docs
             .map((d) => d.data() as Category)
             .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         );
       }),
-      onSnapshot(query(collection(db, 'products'), limit(300)), (snap) => {
+      onSnapshot(
+        query(collection(db, 'categoryRequests'), limit(100)),
+        (snap) => {
+          setCategoryRequests(
+            snap.docs
+              .map((d) => d.data() as CategoryRequest)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
+          );
+        },
+        () => setCategoryRequests([])
+      ),
+      onSnapshot(query(collection(db, 'products'), limit(400)), (snap) => {
         setProducts(snap.docs.map((d) => d.data() as Product));
       }),
       onSnapshot(query(collection(db, 'coupons'), limit(50)), (snap) => {
@@ -111,6 +128,28 @@ export function useAdminPortal() {
       onSnapshot(query(collection(db, 'deliveryAssignments'), limit(200)), (snap) => {
         setAssignments(snap.docs.map((d) => d.data() as DeliveryAssignment));
       }),
+      onSnapshot(
+        query(collection(db, 'merchantSubscriptions'), limit(200)),
+        (snap) => {
+          setMerchantSubscriptions(
+            snap.docs
+              .map((d) => d.data() as MerchantSubscription)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
+          );
+        },
+        () => setMerchantSubscriptions([])
+      ),
+      onSnapshot(
+        query(collection(db, 'financialLedger'), limit(300)),
+        (snap) => {
+          setFinancialLedger(
+            snap.docs
+              .map((d) => d.data() as FinancialLedgerEntry)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
+          );
+        },
+        () => setFinancialLedger([])
+      ),
       onSnapshot(query(collection(db, 'auditLogs'), limit(150)), (snap) => {
         setAuditLogs(
           snap.docs
@@ -120,7 +159,7 @@ export function useAdminPortal() {
       }),
       onSnapshot(doc(db, 'settings', 'platform'), (snap) => {
         if (snap.exists()) {
-          setSettings(snap.data() as PlatformSettings);
+          setSettings({ ...DEFAULT_PLATFORM_SETTINGS, ...(snap.data() as PlatformSettings) });
         }
       }),
     ];
@@ -137,10 +176,13 @@ export function useAdminPortal() {
     partners,
     shops,
     categories,
+    categoryRequests,
     products,
     coupons,
     serviceAreas,
     assignments,
+    merchantSubscriptions,
+    financialLedger,
     auditLogs,
     settings,
     loading,

@@ -53,6 +53,7 @@ export const DEFAULT_PUNE_LOCATION = {
   label: PUNE_QUICK_LOCATIONS[0].label,
   addressText: PUNE_QUICK_LOCATIONS[0].addressText,
   city: PUNE_QUICK_LOCATIONS[0].city,
+  pincode: PUNE_QUICK_LOCATIONS[0].pincode,
   lat: PUNE_QUICK_LOCATIONS[0].lat,
   lng: PUNE_QUICK_LOCATIONS[0].lng,
 };

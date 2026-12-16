@@ -35,6 +35,8 @@ import { useCart } from '../../contexts/CartContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useCustomerCatalog } from '../../hooks/useCustomerCatalog';
 import { formatCurrency } from '../../utils/geo';
+import { isShopServiceableForLocation } from '../../utils/locationFilter';
+import { formatProductPack } from '../../utils/productUnits';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap } from '../../components/common/LeafletMap';
 import { ProductImage } from '../../components/common/ProductImage';
@@ -43,13 +45,20 @@ import { DEFAULT_PUNE_LOCATION, PUNE_DEFAULT_PINCODE } from '../../constants/loc
 import type { Address, Order, OrderSecret } from '../../types';
 
 export const CustomerCartPage: React.FC = () => {
-  const { cart, itemSubtotal, updateQuantity, applyCouponCode, clearCart } = useCart();
-  const { coupons, products, settings } = useCustomerCatalog();
+  const { cart, selectedLocation, itemSubtotal, updateQuantity, applyCouponCode, clearCart } = useCart();
+  const { coupons, products, shops, serviceAreas, settings } = useCustomerCatalog();
   const { showToast } = useToast();
   const [couponInput, setCouponInput] = useState(cart.couponCode || '');
   const [confirmClear, setConfirmClear] = useState(false);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.productId, p])), [products]);
+  const shop = useMemo(() => shops.find((s) => s.shopId === cart.shopId), [shops, cart.shopId]);
+  const serviceability = useMemo(() => {
+    if (!cart.shopId) return { serviceable: true, reason: '' };
+    if (!shop) return { serviceable: false, reason: 'Store is currently unavailable or offline.' };
+    return isShopServiceableForLocation(shop, selectedLocation, serviceAreas);
+  }, [cart.shopId, shop, selectedLocation, serviceAreas]);
+
   const activeCoupon = useMemo(
     () =>
       coupons.find(
@@ -63,9 +72,10 @@ export const CustomerCartPage: React.FC = () => {
       calculateOrderTotals(
         cart.items.map((i) => ({ unitPrice: i.sellingPrice, quantity: i.quantity })),
         settings,
-        activeCoupon
+        activeCoupon,
+        shop || null
       ),
-    [cart.items, settings, activeCoupon]
+    [cart.items, settings, activeCoupon, shop]
   );
 
   const hasStockIssue = cart.items.some((item) => {
@@ -154,7 +164,7 @@ export const CustomerCartPage: React.FC = () => {
                     {item.name}
                   </h2>
                   <p className="text-xs text-neutral-500">
-                    {item.unit} · <span className="font-mono">{formatCurrency(item.sellingPrice)}</span> each
+                    {formatProductPack(item)} · <span className="font-mono">{formatCurrency(item.sellingPrice)}</span> each
                   </p>
                   {unavailable && (
                     <p className="mt-1 text-xs font-semibold text-red-600">
@@ -278,9 +288,27 @@ export const CustomerCartPage: React.FC = () => {
               </p>
             )}
 
+            {!serviceability.serviceable && (
+              <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                <p className="font-bold">Store unavailable for {selectedLocation.label}</p>
+                <p className="mt-0.5">{serviceability.reason}</p>
+              </div>
+            )}
+
             <Link
-              to={hasStockIssue || totals.itemSubtotal < settings.minOrderValue ? '#' : '/customer/checkout'}
+              to={
+                hasStockIssue ||
+                !serviceability.serviceable ||
+                totals.itemSubtotal < settings.minOrderValue
+                  ? '#'
+                  : '/customer/checkout'
+              }
               onClick={(e) => {
+                if (!serviceability.serviceable) {
+                  e.preventDefault();
+                  showToast('error', 'Store unavailable in your area', serviceability.reason || 'Change delivery pin or clear cart.');
+                  return;
+                }
                 if (hasStockIssue || totals.itemSubtotal < settings.minOrderValue) {
                   e.preventDefault();
                   showToast('error', 'Cannot proceed', 'Resolve stock or minimum order requirements first.');
@@ -391,6 +419,7 @@ export const CustomerAddressManagementPage: React.FC = () => {
           label: values.label,
           addressText: `${values.line1}, ${values.city}`,
           city: values.city,
+          pincode: values.pincode,
           lat: values.lat,
           lng: values.lng,
         });
@@ -527,6 +556,7 @@ export const CustomerAddressManagementPage: React.FC = () => {
                       label: adr.label,
                       addressText: `${adr.line1}, ${adr.city}`,
                       city: adr.city,
+                      pincode: adr.pincode,
                       lat: adr.lat,
                       lng: adr.lng,
                     });
@@ -572,7 +602,7 @@ export const CustomerAddressManagementPage: React.FC = () => {
 export const CustomerCheckoutPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { cart, selectedLocation } = useCart();
-  const { coupons, settings } = useCustomerCatalog();
+  const { coupons, shops, serviceAreas, settings } = useCustomerCatalog();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -586,7 +616,7 @@ export const CustomerCheckoutPage: React.FC = () => {
   // Quick manual address fallback if customer has no saved address yet
   const [manualLine1, setManualLine1] = useState(selectedLocation.addressText);
   const [manualPhone, setManualPhone] = useState(profile?.phone || '');
-  const [manualPincode, setManualPincode] = useState(PUNE_DEFAULT_PINCODE);
+  const [manualPincode, setManualPincode] = useState(selectedLocation.pincode || PUNE_DEFAULT_PINCODE);
 
   useEffect(() => {
     if (!user) return;
@@ -598,6 +628,32 @@ export const CustomerCheckoutPage: React.FC = () => {
       })
       .catch(() => setAddresses([]));
   }, [user]);
+
+  const shop = useMemo(() => shops.find((s) => s.shopId === cart.shopId) || null, [shops, cart.shopId]);
+  const chosenAddress = useMemo(
+    () => addresses.find((a) => a.addressId === selectedAddressId),
+    [addresses, selectedAddressId]
+  );
+
+  const checkoutServiceability = useMemo(() => {
+    if (!shop) return { serviceable: false, reason: 'This store is offline or unavailable.' };
+    const locToCheck = chosenAddress
+      ? {
+          city: chosenAddress.city,
+          pincode: chosenAddress.pincode,
+          lat: chosenAddress.lat,
+          lng: chosenAddress.lng,
+          label: chosenAddress.label,
+        }
+      : {
+          city: selectedLocation.city,
+          pincode: manualPincode.trim() || selectedLocation.pincode,
+          lat: selectedLocation.lat,
+          lng: selectedLocation.lng,
+          label: selectedLocation.label,
+        };
+    return isShopServiceableForLocation(shop, locToCheck, serviceAreas);
+  }, [shop, chosenAddress, selectedLocation, manualPincode, serviceAreas]);
 
   const activeCoupon = useMemo(
     () =>
@@ -612,9 +668,10 @@ export const CustomerCheckoutPage: React.FC = () => {
       calculateOrderTotals(
         cart.items.map((i) => ({ unitPrice: i.sellingPrice, quantity: i.quantity })),
         settings,
-        activeCoupon
+        activeCoupon,
+        shop
       ),
-    [cart.items, settings, activeCoupon]
+    [cart.items, settings, activeCoupon, shop]
   );
 
   if (cart.items.length === 0) {
@@ -661,6 +718,14 @@ export const CustomerCheckoutPage: React.FC = () => {
 
     if (!snapshot.line1 || snapshot.phone.length < 6) {
       setErrorMsg('Please provide a valid delivery address and contact phone number.');
+      return;
+    }
+
+    if (!checkoutServiceability.serviceable) {
+      setErrorMsg(
+        checkoutServiceability.reason ||
+          'This store does not deliver to your selected delivery city or PIN code.'
+      );
       return;
     }
 
@@ -786,12 +851,17 @@ export const CustomerCheckoutPage: React.FC = () => {
           </section>
 
           <section className="rounded-2xl border border-black/8 bg-white p-5">
-            <h2 className="font-display text-base font-bold text-[#172019]">Payment Method</h2>
+            <h2 className="font-display text-base font-bold text-[#172019]">Payment & Fulfilment Method</h2>
             <div className="mt-3 flex items-center justify-between rounded-xl border border-[#16A34A] bg-[#16A34A]/5 p-4">
               <div>
-                <p className="text-sm font-bold text-[#172019]">Cash on Delivery (COD)</p>
+                <p className="text-sm font-bold text-[#172019]">
+                  Cash on Delivery (COD) ·{' '}
+                  {shop?.deliveryMode === 'store_self_delivery'
+                    ? 'Delivered by Store Staff'
+                    : 'Delivered by ZINGO Partner'}
+                </p>
                 <p className="text-xs text-neutral-600">
-                  Pay {formatCurrency(totals.total)} via cash or UPI to the ZINGO delivery partner upon OTP verification.
+                  Pay {formatCurrency(totals.total)} via cash or UPI upon 4-digit OTP verification.
                 </p>
               </div>
               <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
@@ -806,7 +876,7 @@ export const CustomerCheckoutPage: React.FC = () => {
               {cart.items.map((item) => (
                 <div key={item.productId} className="flex justify-between gap-2">
                   <span className="text-neutral-700">
-                    {item.name} × <strong className="font-mono">{item.quantity}</strong>
+                    {item.name} ({formatProductPack(item)}) × <strong className="font-mono">{item.quantity}</strong>
                   </span>
                   <span className="font-mono font-semibold text-[#172019] tabular-nums">
                     {formatCurrency(item.sellingPrice * item.quantity)}
@@ -848,9 +918,15 @@ export const CustomerCheckoutPage: React.FC = () => {
               </div>
             </dl>
 
+            {!checkoutServiceability.serviceable && (
+              <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
+                {checkoutServiceability.reason}
+              </div>
+            )}
+
             <button
               type="button"
-              disabled={placing}
+              disabled={placing || !checkoutServiceability.serviceable}
               onClick={handlePlaceOrder}
               className="mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#FFD600] px-5 py-3 text-sm font-extrabold text-[#172019] shadow-xs hover:bg-[#f2cb00] disabled:opacity-50"
             >
@@ -919,7 +995,11 @@ export const CustomerOrderConfirmationPage: React.FC = () => {
             {secret.otpCode}
           </p>
           <p className="mt-2 text-xs text-neutral-700">
-            Share this 4-digit code with your ZINGO partner only after inspecting your delivery.
+            Share this 4-digit code with{' '}
+            {order.deliveryMode === 'store_self_delivery'
+              ? 'the store delivery staff'
+              : 'your ZINGO partner'}{' '}
+            only after inspecting your delivery.
           </p>
         </div>
       )}

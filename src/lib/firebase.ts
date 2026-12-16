@@ -46,7 +46,7 @@ export const isFirebaseConfigured = Boolean(
   resolvedConfig.apiKey && resolvedConfig.projectId && resolvedConfig.appId
 );
 
-const app: FirebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(resolvedConfig);
+export const app: FirebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(resolvedConfig);
 
 export const auth: Auth = getAuth(app);
 export const db: Firestore = getFirestore(app, firestoreDatabaseId);

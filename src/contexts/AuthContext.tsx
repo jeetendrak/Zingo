@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
@@ -6,10 +6,12 @@ import {
   ensureUserProfile,
   isDesignatedSuperAdminEmail,
   resendVerificationEmail,
+  resolveRoleHomeRoute,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
   signUpWithEmail,
+  type RoleHomeRoute,
 } from '../lib/auth';
 import type { DeliveryPartnerProfile, MerchantProfile, UserProfile } from '../types';
 
@@ -19,6 +21,7 @@ interface AuthContextValue {
   merchantProfile: MerchantProfile | null;
   partnerProfile: DeliveryPartnerProfile | null;
   isAdmin: boolean;
+  roleHomeRoute: RoleHomeRoute;
   authReady: boolean;
   needsEmailVerification: boolean;
   refreshProfiles: () => Promise<void>;
@@ -68,18 +71,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       const mSnap = await getDocs(
-        query(collection(db, 'merchants'), where('ownerId', '==', firebaseUser.uid), limit(1))
+        query(collection(db, 'merchants'), where('ownerId', '==', firebaseUser.uid), limit(5))
       );
-      setMerchantProfile(mSnap.empty ? null : (mSnap.docs[0].data() as MerchantProfile));
+      const list = mSnap.docs.map((d) => d.data() as MerchantProfile);
+      setMerchantProfile(list.find((m) => m.approvalStatus === 'approved') || list[0] || null);
     } catch {
       setMerchantProfile(null);
     }
 
     try {
       const pSnap = await getDocs(
-        query(collection(db, 'deliveryPartners'), where('ownerId', '==', firebaseUser.uid), limit(1))
+        query(collection(db, 'deliveryPartners'), where('ownerId', '==', firebaseUser.uid), limit(5))
       );
-      setPartnerProfile(pSnap.empty ? null : (pSnap.docs[0].data() as DeliveryPartnerProfile));
+      const list = pSnap.docs.map((d) => d.data() as DeliveryPartnerProfile);
+      setPartnerProfile(list.find((p) => p.approvalStatus === 'approved') || list[0] || null);
     } catch {
       setPartnerProfile(null);
     }
@@ -187,6 +192,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOutUser();
   }, []);
 
+  const roleHomeRoute = useMemo(
+    () => resolveRoleHomeRoute({ isAdmin, profile, merchantProfile, partnerProfile }),
+    [isAdmin, profile, merchantProfile, partnerProfile]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -195,6 +205,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         merchantProfile,
         partnerProfile,
         isAdmin,
+        roleHomeRoute,
         authReady,
         needsEmailVerification: Boolean(user && !user.emailVerified),
         refreshProfiles,

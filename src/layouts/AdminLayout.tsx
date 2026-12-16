@@ -6,8 +6,12 @@ import {
   Bike,
   Boxes,
   ClipboardList,
+  CreditCard,
+  Database,
   FileText,
+  FolderPlus,
   FolderTree,
+  Landmark,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -40,22 +44,25 @@ const NAV_GROUPS = [
     heading: 'Directory',
     items: [
       { label: 'Customers', to: '/admin/customers', icon: Users },
-      { label: 'Merchants', to: '/admin/merchants', icon: Store },
+      { label: 'Merchants & Plans', to: '/admin/merchants', icon: Store },
       { label: 'Delivery Partners', to: '/admin/partners', icon: Bike },
-      { label: 'Shops', to: '/admin/shops', icon: Store },
+      { label: 'Shops & Addresses', to: '/admin/shops', icon: Store },
     ],
   },
   {
     heading: 'Catalogue',
     items: [
       { label: 'Categories', to: '/admin/categories', icon: FolderTree },
+      { label: 'Category Requests', to: '/admin/category-requests', icon: FolderPlus },
       { label: 'Products', to: '/admin/products', icon: Package },
       { label: 'Inventory', to: '/admin/inventory', icon: Boxes },
     ],
   },
   {
-    heading: 'Platform Config',
+    heading: 'Payments & Config',
     items: [
+      { label: 'UPI & Payment Settings', to: '/admin/payments', icon: CreditCard },
+      { label: 'Settlements Ledger', to: '/admin/settlements', icon: Landmark },
       { label: 'Coupons', to: '/admin/coupons', icon: Ticket },
       { label: 'Service Areas', to: '/admin/service-areas', icon: MapPin },
       { label: 'Delivery Settings', to: '/admin/delivery-settings', icon: Sliders },
@@ -65,11 +72,18 @@ const NAV_GROUPS = [
   },
   {
     heading: 'Governance',
-    items: [{ label: 'Audit Logs', to: '/admin/audit-logs', icon: FileText }],
+    items: [
+      { label: 'Demo Data Console', to: '/admin/demo-data', icon: Database },
+      { label: 'Audit Logs', to: '/admin/audit-logs', icon: FileText },
+    ],
   },
 ];
 
-export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AdminLayout: React.FC<{
+  children: React.ReactNode;
+  pendingCategoryRequests?: number;
+  pendingSubscriptionCount?: number;
+}> = ({ children, pendingCategoryRequests = 0, pendingSubscriptionCount = 0 }) => {
   const { user, logout } = useAuth();
   const { openRefillAlerts } = useNotifications();
   const location = useLocation();
@@ -88,7 +102,14 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
               const active = item.exact
                 ? location.pathname === item.to
                 : location.pathname.startsWith(item.to);
-              const badge = item.to === '/admin/alerts' ? openRefillAlerts.length : 0;
+              const badge =
+                item.to === '/admin/alerts'
+                  ? openRefillAlerts.length
+                  : item.to === '/admin/category-requests'
+                  ? pendingCategoryRequests
+                  : item.to === '/admin/merchants'
+                  ? pendingSubscriptionCount
+                  : 0;
               return (
                 <Link
                   key={item.to}

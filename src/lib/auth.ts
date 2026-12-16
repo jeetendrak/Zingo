@@ -10,10 +10,30 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
-import type { UserProfile, UserRole } from '../types';
+import type { DeliveryPartnerProfile, MerchantProfile, UserProfile, UserRole } from '../types';
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export type RoleHomeRoute = '/admin' | '/store' | '/delivery' | '/customer';
+
+export function resolveRoleHomeRoute(params: {
+  isAdmin?: boolean;
+  profile?: UserProfile | null;
+  merchantProfile?: MerchantProfile | null;
+  partnerProfile?: DeliveryPartnerProfile | null;
+}): RoleHomeRoute {
+  if (params.isAdmin || params.profile?.role === 'super_admin') {
+    return '/admin';
+  }
+  if (params.merchantProfile?.approvalStatus === 'approved') {
+    return '/store';
+  }
+  if (params.partnerProfile?.approvalStatus === 'approved') {
+    return '/delivery';
+  }
+  return '/customer';
+}
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);

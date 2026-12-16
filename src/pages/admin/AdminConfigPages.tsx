@@ -286,6 +286,8 @@ export const AdminPlatformConfigPage: React.FC<{
       commissionPercent: settings.commissionPercent,
       partnerBaseEarning: settings.partnerBaseEarning,
       minOrderValue: settings.minOrderValue,
+      monthlySubscriptionPrice: settings.monthlySubscriptionPrice ?? 500,
+      trialDurationDays: settings.trialDurationDays ?? 7,
       announcementBanner: settings.announcementBanner || '',
     },
   });
@@ -299,6 +301,8 @@ export const AdminPlatformConfigPage: React.FC<{
       commissionPercent: settings.commissionPercent,
       partnerBaseEarning: settings.partnerBaseEarning,
       minOrderValue: settings.minOrderValue,
+      monthlySubscriptionPrice: settings.monthlySubscriptionPrice ?? 500,
+      trialDurationDays: settings.trialDurationDays ?? 7,
       announcementBanner: settings.announcementBanner || '',
     });
   }, [settings, form]);
@@ -306,19 +310,25 @@ export const AdminPlatformConfigPage: React.FC<{
   const onSubmit = async (values: PlatformSettingsValues) => {
     setSaving(true);
     try {
-      await setDoc(doc(db, 'settings', 'platform'), {
-        settingId: 'platform',
-        ...values,
-        updatedBy: user?.uid || '',
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'settings', 'platform'),
+        {
+          settingId: 'platform',
+          ...values,
+          monthlySubscriptionPrice: values.monthlySubscriptionPrice ?? 500,
+          trialDurationDays: values.trialDurationDays ?? 7,
+          updatedBy: user?.uid || '',
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
       await logAdminAudit({
         action: 'UPDATE_PLATFORM_SETTINGS',
         targetCollection: 'settings',
         targetId: 'platform',
-        details: `Updated deliveryFee=₹${values.deliveryFee}, freeAt=₹${values.freeDeliveryThreshold}, commission=${values.commissionPercent}%, riderEarning=₹${values.partnerBaseEarning}.`,
+        details: `Updated deliveryFee=₹${values.deliveryFee}, freeAt=₹${values.freeDeliveryThreshold}, commission=${values.commissionPercent}%, riderEarning=₹${values.partnerBaseEarning}, subscription=₹${values.monthlySubscriptionPrice ?? 500}/mo (${values.trialDurationDays ?? 7}d trial).`,
       });
-      showToast('success', 'Settings saved', 'Changes apply live to new orders and trips.');
+      showToast('success', 'Settings saved', 'Changes apply live to new orders and subscriptions.');
     } finally {
       setSaving(false);
     }
@@ -364,6 +374,14 @@ export const AdminPlatformConfigPage: React.FC<{
           <div>
             <label className="mb-1 block text-xs font-semibold">Tax Rate (%)</label>
             <input type="number" step="0.5" {...form.register('taxRatePercent', { valueAsNumber: true })} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">Merchant Monthly Plan (₹ / month)</label>
+            <input type="number" step="1" {...form.register('monthlySubscriptionPrice', { valueAsNumber: true })} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">Merchant Free Trial Duration (Days)</label>
+            <input type="number" step="1" {...form.register('trialDurationDays', { valueAsNumber: true })} className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
           </div>
         </div>
 

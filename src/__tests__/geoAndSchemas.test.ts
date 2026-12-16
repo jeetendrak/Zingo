@@ -70,12 +70,28 @@ describe('Geo distance, ETA, and service area coverage', () => {
 
 describe('Zod validation schemas across all 4 portals', () => {
   it('rejects product when MRP is lower than selling price or stock is negative', () => {
+    const validProduct = productFormSchema.safeParse({
+      name: 'Fresh Milk',
+      categoryId: 'cat_dairy',
+      sellingPrice: 60,
+      mrp: 70,
+      packSizeChoice: '1',
+      unitChoice: 'Ltr',
+      stockQuantity: 10,
+      isAvailable: true,
+      dietaryType: 'veg',
+      isPopular: false,
+      isBestSeller: false,
+    });
+    expect(validProduct.success).toBe(true);
+
     const badPrice = productFormSchema.safeParse({
       name: 'Fresh Milk',
       categoryId: 'cat_dairy',
       sellingPrice: 80,
       mrp: 60,
-      unit: '1 L',
+      packSizeChoice: '1',
+      unitChoice: 'Ltr',
       stockQuantity: 10,
       isAvailable: true,
       dietaryType: 'veg',
@@ -89,7 +105,8 @@ describe('Zod validation schemas across all 4 portals', () => {
       categoryId: 'cat_dairy',
       sellingPrice: 60,
       mrp: 70,
-      unit: '1 L',
+      packSizeChoice: '1',
+      unitChoice: 'Ltr',
       stockQuantity: -2,
       isAvailable: true,
       dietaryType: 'veg',
@@ -108,6 +125,9 @@ describe('Zod validation schemas across all 4 portals', () => {
         shopName: 'ZINGO Pashan',
         shopAddress: 'Pashan-Sus Road, Pashan, Pune',
         shopArea: 'Pashan',
+        shopCity: 'Pune',
+        shopPincode: '411021',
+        deliveryMode: 'zingo_partner',
         lat: 18.5362,
         lng: 73.7927,
       }).success

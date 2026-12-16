@@ -10,6 +10,7 @@ export interface SelectedLocation {
   label: string;
   addressText: string;
   city: string;
+  pincode?: string;
   lat: number;
   lng: number;
 }
@@ -75,7 +76,14 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedLocation, setSelectedLocationState] = useState<SelectedLocation>(() => {
     try {
       const saved = localStorage.getItem(LOCATION_KEY);
-      return saved ? (JSON.parse(saved) as SelectedLocation) : DEFAULT_LOCATION;
+      if (saved) {
+        const parsed = JSON.parse(saved) as SelectedLocation;
+        return {
+          ...DEFAULT_LOCATION,
+          ...parsed,
+        };
+      }
+      return DEFAULT_LOCATION;
     } catch {
       return DEFAULT_LOCATION;
     }
@@ -172,8 +180,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         showToast('error', 'Out of stock', `${product.name} is currently unavailable.`);
         return;
       }
-      if (!shop.isOpen) {
-        showToast('error', 'Store closed', `${shop.name} is currently closed.`);
+      if (!shop.isOpen || shop.deliveryAvailable === false) {
+        showToast('error', 'Store unavailable', `${shop.name} is currently closed or delivery is paused.`);
         return;
       }
 
@@ -205,6 +213,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
               productId: product.productId,
               name: product.name,
               unit: product.unit,
+              ...(product.packSize ? { packSize: product.packSize } : {}),
+              ...(product.unitType ? { unitType: product.unitType } : {}),
               sellingPrice: product.sellingPrice,
               mrp: product.mrp,
               imageUrl: product.imageUrl || '',
@@ -266,6 +276,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           productId: pendingProduct.productId,
           name: pendingProduct.name,
           unit: pendingProduct.unit,
+          ...(pendingProduct.packSize ? { packSize: pendingProduct.packSize } : {}),
+          ...(pendingProduct.unitType ? { unitType: pendingProduct.unitType } : {}),
           sellingPrice: pendingProduct.sellingPrice,
           mrp: pendingProduct.mrp,
           imageUrl: pendingProduct.imageUrl || '',

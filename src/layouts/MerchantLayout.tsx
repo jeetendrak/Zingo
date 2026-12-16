@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   ClipboardList,
+  CreditCard,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -19,24 +20,30 @@ import { useNotifications } from '../contexts/NotificationContext';
 import { useToast } from '../contexts/ToastContext';
 import { BrandMark } from '../components/common/BrandMark';
 import { NotificationBellButton } from '../components/common/NotificationCenter';
-import type { Order, Shop } from '../types';
+import type { MerchantProfile, Order, Shop } from '../types';
 
 interface MerchantLayoutProps {
   children: React.ReactNode;
+  merchant?: MerchantProfile | null;
   activeShop: Shop | null;
   shops: Shop[];
   selectedShopId: string;
   onSelectShop: (shopId: string) => void;
   orders: Order[];
+  isSubscriptionExpired?: boolean;
+  trialDaysRemaining?: number | null;
 }
 
 export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
   children,
+  merchant,
   activeShop,
   shops,
   selectedShopId,
   onSelectShop,
   orders,
+  isSubscriptionExpired = false,
+  trialDaysRemaining = null,
 }) => {
   const { user, logout } = useAuth();
   const { openRefillAlerts } = useNotifications();
@@ -45,16 +52,18 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toggling, setToggling] = useState(false);
 
+  const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const pendingCount = orders.filter((o) => o.orderStatus === 'pending').length;
 
   const navItems = [
-    { label: 'Dashboard', to: '/merchant', icon: LayoutDashboard, exact: true },
-    { label: 'Orders', to: '/merchant/orders', icon: ClipboardList, badge: pendingCount },
-    { label: 'Catalogue & Stock', to: '/merchant/products', icon: Package },
-    { label: 'Refill Alerts', to: '/merchant/alerts', icon: AlertTriangle, badge: openRefillAlerts.length },
-    { label: 'Store & Hours', to: '/merchant/store', icon: Store },
-    { label: 'Sales Analytics', to: '/merchant/analytics', icon: BarChart3 },
-    { label: 'Settings', to: '/merchant/settings', icon: Settings },
+    { label: 'Dashboard', to: `${basePath}`, icon: LayoutDashboard, exact: true },
+    { label: 'Orders', to: `${basePath}/orders`, icon: ClipboardList, badge: pendingCount },
+    { label: 'Catalogue & Stock', to: `${basePath}/products`, icon: Package },
+    { label: 'Refill Alerts', to: `${basePath}/alerts`, icon: AlertTriangle, badge: openRefillAlerts.length },
+    { label: 'Store & Delivery', to: `${basePath}/store`, icon: Store },
+    { label: 'Subscription & Plan', to: `${basePath}/subscription`, icon: CreditCard },
+    { label: 'Sales Analytics', to: `${basePath}/analytics`, icon: BarChart3 },
+    { label: 'Settings', to: `${basePath}/settings`, icon: Settings },
   ];
 
   const handleToggleShopOpen = async () => {
@@ -82,7 +91,7 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
       {navItems.map((item) => {
         const Icon = item.icon;
         const active = item.exact
-          ? location.pathname === item.to
+          ? location.pathname === item.to || location.pathname === `${item.to}/`
           : location.pathname.startsWith(item.to);
         return (
           <Link
@@ -90,9 +99,7 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
             to={item.to}
             onClick={onNavigate}
             className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors ${
-              active
-                ? 'bg-[#172019] text-white'
-                : 'text-neutral-700 hover:bg-neutral-100'
+              active ? 'bg-[#172019] text-white' : 'text-neutral-700 hover:bg-neutral-100'
             }`}
           >
             <span className="flex items-center gap-3">
@@ -109,6 +116,8 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
       })}
     </nav>
   );
+
+  const subStatus = activeShop?.subscriptionStatus || merchant?.subscriptionStatus || 'trial';
 
   return (
     <div className="min-h-screen bg-[#F8F9F5] lg:flex">
@@ -193,7 +202,11 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
               </p>
               {activeShop && (
                 <p className="text-[11px] text-neutral-500">
-                  {activeShop.area} · {activeShop.approvalStatus.toUpperCase()} · {activeShop.isOpen ? 'Accepting Orders' : 'Paused'}
+                  {activeShop.area} ({activeShop.city || 'Pune'}) ·{' '}
+                  {activeShop.deliveryMode === 'store_self_delivery'
+                    ? 'Self Delivery'
+                    : 'ZINGO Partner'}{' '}
+                  · {activeShop.isOpen ? 'Accepting Orders' : 'Paused'}
                 </p>
               )}
             </div>
@@ -221,6 +234,38 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
             </Link>
           </div>
         </header>
+
+        {activeShop?.approvalStatus === 'approved' && isSubscriptionExpired && (
+          <div className="border-b border-red-200 bg-red-50 px-4 py-3 lg:px-8">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 text-xs text-red-800">
+              <span>
+                <strong>Subscription Expired:</strong> New order acceptance and customer storefront ordering are paused. Existing active orders and your catalogue remain accessible.
+              </span>
+              <Link
+                to={`${basePath}/subscription`}
+                className="rounded-xl bg-red-600 px-3.5 py-1.5 font-bold text-white hover:bg-red-700 whitespace-nowrap"
+              >
+                Renew Plan
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {activeShop?.approvalStatus === 'approved' &&
+          !isSubscriptionExpired &&
+          subStatus === 'trial' &&
+          trialDaysRemaining !== null && (
+            <div className="border-b border-[#FFD600]/60 bg-[#FFD600]/20 px-4 py-2 lg:px-8">
+              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 text-xs text-[#172019]">
+                <span>
+                  <strong>7-Day Free Trial:</strong> {trialDaysRemaining} day(s) remaining before monthly subscription billing begins.
+                </span>
+                <Link to={`${basePath}/subscription`} className="font-bold text-[#16A34A] hover:underline">
+                  View Plan Details
+                </Link>
+              </div>
+            </div>
+          )}
 
         <main className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
