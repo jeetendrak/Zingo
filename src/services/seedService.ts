@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, query, serverTimestamp, where, writeBatch, type DocumentReference } from 'firebase/firestore';
+import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch, type DocumentReference } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { logAdminAudit } from '../lib/firestore';
 import type { DietaryType } from '../types';
@@ -1355,11 +1355,11 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
       { areaId: 'area_bengaluru_east', name: 'Indiranagar & Koramangala Zone', city: 'Bengaluru', centerLat: 12.956, centerLng: 77.632, radiusKm: 8, isActive: true },
       { areaId: 'area_bengaluru_central', name: 'MG Road & HSR Express Zone', city: 'Bengaluru', centerLat: 12.944, centerLng: 77.625, radiusKm: 10, isActive: true },
     ];
-    for (const area of areas) {
-      const areaRef = doc(db, 'serviceAreas', area.areaId);
-      const existingArea = await getDoc(areaRef);
-      if (existingArea.exists()) {
-        cleanupOps.push({ type: 'delete', ref: areaRef });
+    const areaIds = new Set(areas.map((a) => a.areaId));
+    const areasSnap = await getDocs(collection(db, 'serviceAreas'));
+    for (const areaDoc of areasSnap.docs) {
+      if (areaIds.has(areaDoc.id)) {
+        cleanupOps.push({ type: 'delete', ref: areaDoc.ref });
       }
     }
     if (cleanupOps.length > 0) {

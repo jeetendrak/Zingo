@@ -43,7 +43,7 @@ describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
     const secretMatch = rules.match(/match \/orderSecrets\/\{orderId\}[\s\S]*?allow delete: if isAdmin\(\);/);
     expect(secretMatch).not.toBeNull();
     const block = secretMatch![0];
-    expect(block).toContain('allow get: if isValidId(orderId) && isSignedIn() && (existing().customerId == request.auth.uid || isAdmin());');
+    expect(block).toContain('allow get: if isValidId(orderId) && isSignedIn() && (isAdmin() || (resource != null && existing().customerId == request.auth.uid));');
     expect(block).toContain('allow list: if isAdmin();');
   });
 

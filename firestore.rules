@@ -426,8 +426,8 @@ service cloud.firestore {
     }
 
     match /merchants/{merchantId} {
-      allow get: if isValidId(merchantId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(merchantId) && isSignedIn() && (isAdmin() || (resource != null && existing().ownerId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(merchantId) &&
         isSignedIn() &&
         isValidMerchant(incoming()) &&
@@ -455,8 +455,8 @@ service cloud.firestore {
     }
 
     match /deliveryPartners/{partnerId} {
-      allow get: if isValidId(partnerId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(partnerId) && isSignedIn() && (isAdmin() || request.auth.uid == partnerId || (resource != null && existing().ownerId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(partnerId) &&
         isSignedIn() &&
         isValidDeliveryPartner(incoming()) &&
@@ -490,11 +490,15 @@ service cloud.firestore {
 
     match /shops/{shopId} {
       allow get: if isValidId(shopId) && (
-        existing().approvalStatus == 'approved' ||
-        (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()))
+        isAdmin() ||
+        (resource != null && (
+          existing().approvalStatus == 'approved' ||
+          (isSignedIn() && existing().ownerId == request.auth.uid)
+        ))
       );
-      allow list: if resource.data.approvalStatus == 'approved' ||
-        (isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin()));
+      allow list: if (isSignedIn() && isAdmin()) ||
+        resource.data.approvalStatus == 'approved' ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(shopId) &&
         isSignedIn() &&
         isValidShop(incoming()) &&
@@ -530,8 +534,8 @@ service cloud.firestore {
     }
 
     match /categories/{categoryId} {
-      allow get: if isValidId(categoryId) && (existing().isActive == true || isAdmin());
-      allow list: if resource.data.isActive == true || isAdmin();
+      allow get: if isValidId(categoryId) && (isAdmin() || (resource != null && existing().isActive == true));
+      allow list: if isAdmin() || resource.data.isActive == true;
       allow create: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) && incoming().categoryId == categoryId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming()) && incoming().categoryId == existing().categoryId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
       allow delete: if isValidId(categoryId) && isAdmin();
@@ -539,11 +543,15 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow get: if isValidId(productId) && (
-        existing().isAvailable == true ||
-        (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin()))
+        isAdmin() ||
+        (resource != null && (
+          existing().isAvailable == true ||
+          (isSignedIn() && existing().ownerId == request.auth.uid)
+        ))
       );
-      allow list: if resource.data.isAvailable == true ||
-        (isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin()));
+      allow list: if (isSignedIn() && isAdmin()) ||
+        resource.data.isAvailable == true ||
+        (isSignedIn() && resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(productId) &&
         isSignedIn() &&
         isValidProduct(incoming()) &&
@@ -591,16 +599,16 @@ service cloud.firestore {
     }
 
     match /addresses/{addressId} {
-      allow get: if isValidId(addressId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(addressId) && isSignedIn() && (isAdmin() || (resource != null && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
       allow create: if isValidId(addressId) && isSignedIn() && isValidAddress(incoming()) && incoming().addressId == addressId && incoming().userId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(addressId) && isSignedIn() && existing().userId == request.auth.uid && isValidAddress(incoming()) && incoming().addressId == existing().addressId && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
       allow delete: if isValidId(addressId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /coupons/{couponId} {
-      allow get: if isValidId(couponId) && (existing().isActive == true || isAdmin());
-      allow list: if resource.data.isActive == true || isAdmin();
+      allow get: if isValidId(couponId) && (isAdmin() || (resource != null && existing().isActive == true));
+      allow list: if isAdmin() || resource.data.isActive == true;
       allow create: if isValidId(couponId) && isAdmin() && isValidCoupon(incoming()) && incoming().couponId == couponId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(couponId) && isAdmin() && isValidCoupon(incoming()) && incoming().couponId == existing().couponId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
       allow delete: if isValidId(couponId) && isAdmin();
@@ -608,18 +616,20 @@ service cloud.firestore {
 
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && isSignedIn() && (
-        existing().customerId == request.auth.uid ||
-        existing().merchantOwnerId == request.auth.uid ||
-        existing().deliveryPartnerOwnerId == request.auth.uid ||
-        (existing().orderStatus == 'ready_for_pickup' && isApprovedPartner()) ||
-        isAdmin()
+        isAdmin() ||
+        (resource != null && (
+          existing().customerId == request.auth.uid ||
+          existing().merchantOwnerId == request.auth.uid ||
+          existing().deliveryPartnerOwnerId == request.auth.uid ||
+          (existing().orderStatus == 'ready_for_pickup' && isApprovedPartner())
+        ))
       );
       allow list: if isSignedIn() && (
+        isAdmin() ||
         resource.data.customerId == request.auth.uid ||
         resource.data.merchantOwnerId == request.auth.uid ||
         resource.data.deliveryPartnerOwnerId == request.auth.uid ||
-        (resource.data.orderStatus == 'ready_for_pickup' && isApprovedPartner()) ||
-        isAdmin()
+        (resource.data.orderStatus == 'ready_for_pickup' && isApprovedPartner())
       );
       allow create: if isValidId(orderId) &&
         isSignedIn() &&
@@ -714,7 +724,7 @@ service cloud.firestore {
     }
 
     match /orderSecrets/{orderId} {
-      allow get: if isValidId(orderId) && isSignedIn() && (existing().customerId == request.auth.uid || isAdmin());
+      allow get: if isValidId(orderId) && isSignedIn() && (isAdmin() || (resource != null && existing().customerId == request.auth.uid));
       allow list: if isAdmin();
       allow create: if isValidId(orderId) &&
         isSignedIn() &&
@@ -749,14 +759,16 @@ service cloud.firestore {
 
     match /deliveryAssignments/{assignmentId} {
       allow get: if isValidId(assignmentId) && isSignedIn() && (
-        existing().deliveryPartnerOwnerId == request.auth.uid ||
-        existing().customerId == request.auth.uid ||
-        isAdmin()
+        isAdmin() ||
+        (resource != null && (
+          existing().deliveryPartnerOwnerId == request.auth.uid ||
+          existing().customerId == request.auth.uid
+        ))
       );
       allow list: if isSignedIn() && (
+        isAdmin() ||
         resource.data.deliveryPartnerOwnerId == request.auth.uid ||
-        resource.data.customerId == request.auth.uid ||
-        isAdmin()
+        resource.data.customerId == request.auth.uid
       );
       allow create: if isValidId(assignmentId) &&
         isSignedIn() &&
@@ -798,15 +810,16 @@ service cloud.firestore {
     }
 
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isValidId(notificationId) && isSignedIn() && (isAdmin() || (resource != null && existing().userId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
       allow create: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming()) && incoming().notificationId == notificationId && incoming().createdAt == request.time;
       allow update: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin()) && isValidNotification(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
       allow delete: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /reviews/{reviewId} {
-      allow get, list: if resource.data.rating >= 1;
+      allow get: if isValidId(reviewId) && (isAdmin() || (resource != null && resource.data.rating >= 1));
+      allow list: if isAdmin() || resource.data.rating >= 1;
       allow create: if isValidId(reviewId) &&
         isSignedIn() &&
         isValidReview(incoming()) &&
@@ -820,14 +833,16 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
-      allow get, list: if resource.data.settingId == 'platform' || isAdmin();
+      allow get: if isValidId(settingId) && (isAdmin() || settingId == 'platform' || (resource != null && resource.data.settingId == 'platform'));
+      allow list: if isAdmin() || resource.data.settingId == 'platform';
       allow create: if isValidId(settingId) && isAdmin() && isValidPlatformSetting(incoming()) && incoming().settingId == settingId && incoming().updatedAt == request.time;
       allow update: if isValidId(settingId) && isAdmin() && isValidPlatformSetting(incoming()) && incoming().settingId == existing().settingId && incoming().updatedAt == request.time;
       allow delete: if isAdmin();
     }
 
     match /serviceAreas/{areaId} {
-      allow get, list: if resource.data.isActive == true || isAdmin();
+      allow get: if isValidId(areaId) && (isAdmin() || (resource != null && resource.data.isActive == true));
+      allow list: if isAdmin() || resource.data.isActive == true;
       allow create: if isValidId(areaId) && isAdmin() && isValidServiceArea(incoming()) && incoming().areaId == areaId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(areaId) && isAdmin() && isValidServiceArea(incoming()) && incoming().areaId == existing().areaId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
       allow delete: if isValidId(areaId) && isAdmin();
