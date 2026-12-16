@@ -1,0 +1,875 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Bell,
+  CheckCircle2,
+  Clock,
+  LogOut,
+  MapPin,
+  Package,
+  RefreshCw,
+  ShieldCheck,
+  Star,
+  Store,
+} from 'lucide-react';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db } from '../../lib/firebase';
+import { createId } from '../../lib/firestore';
+import { useAuth } from '../../contexts/AuthContext';
+import { useCart } from '../../contexts/CartContext';
+import { useToast } from '../../contexts/ToastContext';
+import { formatCurrency, formatDateTime } from '../../utils/geo';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { LeafletMap, type MapMarker } from '../../components/common/LeafletMap';
+import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
+import type {
+  DeliveryAssignment,
+  NotificationItem,
+  Order,
+  OrderSecret,
+  Product,
+  Review,
+  Shop,
+} from '../../types';
+
+const STATUS_STEPS: Array<{ key: string; label: string }> = [
+  { key: 'pending', label: 'Order Placed' },
+  { key: 'accepted', label: 'Store Accepted' },
+  { key: 'preparing', label: 'Packing Items' },
+  { key: 'ready_for_pickup', label: 'Ready for Rider' },
+  { key: 'assigned', label: 'Rider En Route to Store' },
+  { key: 'picked_up', label: 'Picked Up' },
+  { key: 'out_for_delivery', label: 'Arriving Soon' },
+  { key: 'delivered', label: 'Delivered' },
+];
+
+export const CustomerOrderHistoryPage: React.FC = () => {
+  const { user } = useAuth();
+  const { addToCart, clearCart } = useCart();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    const q = query(
+      collection(db, 'orders'),
+      where('customerId', '==', user.uid),
+      limit(50)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const sorted = snap.docs
+          .map((d) => d.data() as Order)
+          .sort((a, b) => {
+            const at = typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt ? (a.createdAt as { toMillis: () => number }).toMillis() : 0;
+            const bt = typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt ? (b.createdAt as { toMillis: () => number }).toMillis() : 0;
+            return bt - at;
+          });
+        setOrders(sorted);
+        setLoading(false);
+      },
+      () => setLoading(false)
+    );
+  }, [user]);
+
+  const handleReorder = async (order: Order) => {
+    setReorderingId(order.orderId);
+    try {
+      const shopSnap = await getDoc(doc(db, 'shops', order.shopId));
+      if (!shopSnap.exists()) {
+        showToast('error', 'Store unavailable', `${order.shopName} is no longer listed.`);
+        return;
+      }
+      const shop = shopSnap.data() as Shop;
+      await clearCart();
+      let added = 0;
+      for (const item of order.items) {
+        const prodSnap = await getDoc(doc(db, 'products', item.productId));
+        if (prodSnap.exists()) {
+          const prod = prodSnap.data() as Product;
+          if (prod.isAvailable && prod.stockQuantity > 0) {
+            await addToCart(prod, shop);
+            added++;
+          }
+        }
+      }
+      if (added > 0) {
+        showToast('success', 'Items added to cart', `${added} item(s) restored from order.`);
+        navigate('/customer/cart');
+      } else {
+        showToast('error', 'Items out of stock', 'None of the items from that order are currently available.');
+      }
+    } finally {
+      setReorderingId(null);
+    }
+  };
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <h1 className="font-display text-2xl font-bold text-[#172019]">Your Orders</h1>
+
+      {orders.length === 0 ? (
+        <EmptyState
+          title="No orders placed yet"
+          description="Your active deliveries and past receipts will appear here."
+          action={
+            <Link to="/customer" className="rounded-xl bg-[#FFD600] px-5 py-2.5 text-sm font-bold text-[#172019]">
+              Start Shopping
+            </Link>
+          }
+        />
+      ) : (
+        <div className="space-y-3.5">
+          {orders.map((order) => {
+            const isTerminal = ['delivered', 'rejected', 'cancelled'].includes(order.orderStatus);
+            return (
+              <div key={order.orderId} className="rounded-2xl border border-black/8 bg-white p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/6 pb-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs text-neutral-500">
+                      <span className="font-mono font-bold text-[#172019]">
+                        #{order.orderId.slice(-6).toUpperCase()}
+                      </span>
+                      <span>·</span>
+                      <span>{formatDateTime(order.createdAt)}</span>
+                      <span>·</span>
+                      <span
+                        className={`font-bold capitalize ${
+                          order.orderStatus === 'delivered'
+                            ? 'text-[#16A34A]'
+                            : ['rejected', 'cancelled'].includes(order.orderStatus)
+                            ? 'text-red-600'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        {order.orderStatus.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                    <h2 className="mt-1 font-display text-base font-bold text-[#172019]">
+                      {order.shopName}
+                    </h2>
+                  </div>
+
+                  <div className="text-right">
+                    <p className="font-mono text-base font-bold text-[#172019] tabular-nums">
+                      {formatCurrency(order.total)}
+                    </p>
+                    <p className="text-[11px] text-neutral-500">
+                      {order.items.length} item(s) · {order.paymentMethod}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="mt-3 line-clamp-1 text-xs text-neutral-600">
+                  {order.items.map((i) => `${i.name} × ${i.quantity}`).join(', ')}
+                </p>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                  {!isTerminal && (
+                    <Link
+                      to={`/customer/orders/${order.orderId}/track`}
+                      className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white hover:bg-[#15803D]"
+                    >
+                      Track Live
+                    </Link>
+                  )}
+                  <Link
+                    to={`/customer/orders/${order.orderId}`}
+                    className="rounded-xl border border-black/12 px-4 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
+                  >
+                    Order Details
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={reorderingId === order.orderId}
+                    onClick={() => handleReorder(order)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019] hover:bg-[#f2cb00] disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {reorderingId === order.orderId ? 'Adding...' : 'Reorder'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const CustomerActiveTrackingPage: React.FC = () => {
+  const { orderId } = useParams<{ orderId: string }>();
+  const { showToast } = useToast();
+  const [order, setOrder] = useState<Order | null>(null);
+  const [assignment, setAssignment] = useState<DeliveryAssignment | null>(null);
+  const [secret, setSecret] = useState<OrderSecret | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [cancelOpen, setCancelOpen] = useState(false);
+
+  useEffect(() => {
+    if (!orderId) return;
+    const unsubOrder = onSnapshot(doc(db, 'orders', orderId), (snap) => {
+      setOrder(snap.exists() ? (snap.data() as Order) : null);
+      setLoading(false);
+    });
+    const unsubSecret = onSnapshot(doc(db, 'orderSecrets', orderId), (snap) => {
+      setSecret(snap.exists() ? (snap.data() as OrderSecret) : null);
+    });
+    return () => {
+      unsubOrder();
+      unsubSecret();
+    };
+  }, [orderId]);
+
+  useEffect(() => {
+    if (!orderId || !order?.deliveryPartnerId) {
+      setAssignment(null);
+      return;
+    }
+    return onSnapshot(
+      doc(db, 'deliveryAssignments', `asg_${orderId}`),
+      (snap) => {
+        setAssignment(snap.exists() ? (snap.data() as DeliveryAssignment) : null);
+      },
+      () => setAssignment(null)
+    );
+  }, [orderId, order?.deliveryPartnerId]);
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (!order) return <EmptyState title="Order not found" description="Unable to load tracking." />;
+
+  const activeIdx = STATUS_STEPS.findIndex((s) => s.key === order.orderStatus);
+  const markers: MapMarker[] = [
+    {
+      id: 'customer',
+      lat: order.deliveryAddressSnapshot.lat,
+      lng: order.deliveryAddressSnapshot.lng,
+      label: 'Delivery Address',
+      color: 'yellow',
+    },
+  ];
+  if (order.shopLat && order.shopLng) {
+    markers.push({ id: 'shop', lat: order.shopLat, lng: order.shopLng, label: order.shopName, color: 'green' });
+  }
+  if (assignment?.partnerLat && assignment?.partnerLng) {
+    markers.push({
+      id: 'partner',
+      lat: assignment.partnerLat,
+      lng: assignment.partnerLng,
+      label: `${assignment.deliveryPartnerName || 'Rider'} (Live)`,
+      color: 'dark',
+    });
+  }
+
+  const polyline: Array<[number, number]> | undefined =
+    order.shopLat && order.shopLng
+      ? [
+          [order.shopLat, order.shopLng],
+          ...(assignment?.partnerLat && assignment?.partnerLng
+            ? ([[assignment.partnerLat, assignment.partnerLng]] as Array<[number, number]>)
+            : []),
+          [order.deliveryAddressSnapshot.lat, order.deliveryAddressSnapshot.lng],
+        ]
+      : undefined;
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link to="/customer/orders" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+          <ArrowLeft className="h-3.5 w-3.5" />
+          All Orders
+        </Link>
+        {['pending', 'accepted'].includes(order.orderStatus) && (
+          <button
+            type="button"
+            onClick={() => setCancelOpen(true)}
+            className="rounded-xl border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
+          >
+            Cancel Order
+          </button>
+        )}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="space-y-5 lg:col-span-7">
+          <div className="rounded-2xl border border-black/8 bg-white p-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-mono text-xs font-bold text-neutral-500">
+                  ORDER #{order.orderId.slice(-6).toUpperCase()}
+                </p>
+                <h1 className="mt-1 font-display text-xl font-extrabold capitalize text-[#172019]">
+                  {order.orderStatus.replace(/_/g, ' ')}
+                </h1>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#16A34A]">
+                <Clock className="h-4 w-4" />
+                {order.orderStatus === 'delivered' ? 'Completed' : 'Live Updates'}
+              </span>
+            </div>
+
+            <div className="mt-5">
+              <LeafletMap
+                center={[
+                  assignment?.partnerLat || order.deliveryAddressSnapshot.lat,
+                  assignment?.partnerLng || order.deliveryAddressSnapshot.lng,
+                ]}
+                zoom={13}
+                markers={markers}
+                polyline={polyline}
+                heightClass="h-64"
+              />
+            </div>
+
+            {order.deliveryPartnerName && (
+              <div className="mt-4 flex items-center justify-between rounded-xl bg-[#F8F9F5] px-4 py-3 text-xs">
+                <div>
+                  <p className="font-bold text-[#172019]">Rider: {order.deliveryPartnerName}</p>
+                  <p className="text-neutral-500">Assigned for express delivery</p>
+                </div>
+                <span className="font-mono font-bold text-[#16A34A]">
+                  COD {formatCurrency(order.total)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-black/8 bg-white p-5">
+            <h2 className="font-display text-base font-bold text-[#172019]">Order Timeline</h2>
+            <ol className="mt-4 space-y-3">
+              {STATUS_STEPS.map((step, idx) => {
+                const done = activeIdx >= idx;
+                return (
+                  <li key={step.key} className="flex items-center gap-3 text-xs">
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
+                        done ? 'bg-[#16A34A] text-white' : 'bg-neutral-100 text-neutral-400'
+                      }`}
+                    >
+                      {done ? '✓' : idx + 1}
+                    </span>
+                    <span className={done ? 'font-bold text-[#172019]' : 'text-neutral-400'}>
+                      {step.label}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </div>
+
+        <div className="space-y-5 lg:col-span-5">
+          {secret && !secret.used && !['delivered', 'rejected', 'cancelled'].includes(order.orderStatus) && (
+            <div className="rounded-2xl border-2 border-[#FFD600] bg-[#FFD600]/20 p-5 text-center">
+              <p className="text-xs font-bold text-[#172019]">Share OTP with Delivery Partner</p>
+              <p className="mt-2 font-mono text-4xl font-extrabold tracking-[0.25em] text-[#172019]">
+                {secret.otpCode}
+              </p>
+              <p className="mt-2 text-xs text-neutral-700">
+                Only you can see this code. Do not share before receiving your items.
+              </p>
+            </div>
+          )}
+
+          <div className="rounded-2xl border border-black/8 bg-white p-5">
+            <h2 className="font-display text-base font-bold text-[#172019]">Items & Bill</h2>
+            <div className="mt-3 space-y-2 border-b border-black/8 pb-3 text-xs">
+              {order.items.map((item) => (
+                <div key={item.productId} className="flex justify-between">
+                  <span>
+                    {item.name} × {item.quantity}
+                  </span>
+                  <span className="font-mono font-semibold">{formatCurrency(item.lineTotal)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex justify-between text-sm font-bold text-[#172019]">
+              <span>Total ({order.paymentMethod})</span>
+              <span className="font-mono">{formatCurrency(order.total)}</span>
+            </div>
+            <Link
+              to={`/customer/orders/${order.orderId}`}
+              className="mt-4 block w-full rounded-xl border border-black/12 py-2.5 text-center text-xs font-semibold text-[#172019] hover:bg-neutral-50"
+            >
+              View Full Receipt & Review
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      <ConfirmModal
+        open={cancelOpen}
+        title="Cancel this order?"
+        description="You can cancel before the store starts packing. This action cannot be undone."
+        confirmLabel="Cancel Order"
+        tone="danger"
+        onConfirm={async () => {
+          await updateDoc(doc(db, 'orders', order.orderId), {
+            orderStatus: 'cancelled',
+            updatedAt: serverTimestamp(),
+          });
+          setCancelOpen(false);
+          showToast('info', 'Order cancelled');
+        }}
+        onCancel={() => setCancelOpen(false)}
+      />
+    </div>
+  );
+};
+
+export const CustomerOrderDetailsPage: React.FC = () => {
+  const { orderId } = useParams<{ orderId: string }>();
+  const { user, profile } = useAuth();
+  const { showToast } = useToast();
+  const [order, setOrder] = useState<Order | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  useEffect(() => {
+    if (!orderId) return;
+    return onSnapshot(doc(db, 'orders', orderId), (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as Order;
+        setOrder(data);
+        if (data.rating) setRating(data.rating);
+        if (data.reviewComment) setComment(data.reviewComment);
+      }
+      setLoading(false);
+    });
+  }, [orderId]);
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!order || !user) return;
+    setSubmittingReview(true);
+    try {
+      const reviewId = `rev_${order.orderId}`;
+      await setDoc(doc(db, 'reviews', reviewId), {
+        reviewId,
+        orderId: order.orderId,
+        customerId: user.uid,
+        customerName: profile?.displayName || user.displayName || 'Customer',
+        shopId: order.shopId,
+        rating,
+        comment: comment.trim(),
+        createdAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'orders', order.orderId), {
+        rating,
+        reviewComment: comment.trim(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('success', 'Thank you!', 'Your rating and review have been saved.');
+    } catch (err) {
+      showToast('error', 'Review failed', err instanceof Error ? err.message : 'Unable to save review.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (!order) return <EmptyState title="Order not found" description="Unable to locate this receipt." />;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <Link to="/customer/orders" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+        <ArrowLeft className="h-3.5 w-3.5" />
+        Back to Orders
+      </Link>
+
+      <div className="rounded-2xl border border-black/8 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-4">
+          <div>
+            <p className="font-mono text-xs text-neutral-500">Order #{order.orderId.slice(-6).toUpperCase()}</p>
+            <h1 className="mt-1 font-display text-xl font-bold text-[#172019]">{order.shopName}</h1>
+            <p className="text-xs text-neutral-500">{formatDateTime(order.createdAt)}</p>
+          </div>
+          <span className="font-mono text-sm font-bold capitalize text-[#16A34A]">
+            {order.orderStatus.replace(/_/g, ' ')}
+          </span>
+        </div>
+
+        <div className="mt-4 divide-y divide-black/6">
+          {order.items.map((item) => (
+            <div key={item.productId} className="flex items-center justify-between py-3 text-sm">
+              <div>
+                <p className="font-semibold text-[#172019]">{item.name}</p>
+                <p className="text-xs text-neutral-500">
+                  {item.unit} × {item.quantity} ({formatCurrency(item.unitPrice)} each)
+                </p>
+              </div>
+              <span className="font-mono font-bold text-[#172019] tabular-nums">
+                {formatCurrency(item.lineTotal)}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <dl className="mt-4 space-y-1.5 border-t border-black/8 pt-4 text-sm">
+          <div className="flex justify-between text-neutral-600">
+            <dt>Subtotal</dt>
+            <dd className="font-mono">{formatCurrency(order.itemSubtotal)}</dd>
+          </div>
+          {order.discount > 0 && (
+            <div className="flex justify-between text-[#16A34A]">
+              <dt>Discount</dt>
+              <dd className="font-mono">-{formatCurrency(order.discount)}</dd>
+            </div>
+          )}
+          <div className="flex justify-between text-neutral-600">
+            <dt>Delivery & Handling</dt>
+            <dd className="font-mono">{formatCurrency(order.deliveryFee + order.platformFee)}</dd>
+          </div>
+          <div className="flex justify-between pt-2 text-base font-bold text-[#172019]">
+            <dt>Total ({order.paymentMethod} · {order.paymentStatus})</dt>
+            <dd className="font-mono">{formatCurrency(order.total)}</dd>
+          </div>
+        </dl>
+      </div>
+
+      {order.orderStatus === 'delivered' && (
+        <form onSubmit={handleSubmitReview} className="rounded-2xl border border-black/8 bg-white p-6">
+          <h2 className="font-display text-base font-bold text-[#172019]">
+            {order.rating ? 'Your Order Rating' : 'Rate Your Delivery Experience'}
+          </h2>
+          <div className="mt-3 flex items-center gap-2">
+            {[1, 2, 3, 4, 5].map((star) => (
+              <button
+                key={star}
+                type="button"
+                onClick={() => setRating(star)}
+                className="rounded-lg p-1.5 hover:bg-neutral-100"
+              >
+                <Star
+                  className={`h-6 w-6 ${
+                    star <= rating ? 'fill-[#FFD600] text-[#FFD600]' : 'text-neutral-300'
+                  }`}
+                />
+              </button>
+            ))}
+          </div>
+          <textarea
+            rows={2}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="Share feedback on freshness and delivery speed..."
+            className="mt-3 w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={submittingReview}
+            className="mt-3 rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+          >
+            {submittingReview ? 'Saving...' : 'Submit Review'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};
+
+export const CustomerReviewsPage: React.FC = () => {
+  const { user } = useAuth();
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    getDocs(
+      query(collection(db, 'reviews'), where('customerId', '==', user.uid), limit(30))
+    )
+      .then((snap) =>
+        setReviews(
+          snap.docs
+            .map((d) => d.data() as Review)
+            .sort((a, b) => {
+              const at = typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt ? (a.createdAt as { toMillis: () => number }).toMillis() : 0;
+              const bt = typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt ? (b.createdAt as { toMillis: () => number }).toMillis() : 0;
+              return bt - at;
+            })
+        )
+      )
+      .finally(() => setLoading(false));
+  }, [user]);
+
+  if (loading) return <LoadingSkeleton rows={3} />;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <h1 className="font-display text-2xl font-bold text-[#172019]">Your Ratings & Reviews</h1>
+      {reviews.length === 0 ? (
+        <EmptyState
+          title="No reviews submitted yet"
+          description="Rate any delivered order from your Order History to see your reviews here."
+        />
+      ) : (
+        <div className="space-y-3">
+          {reviews.map((r) => (
+            <div key={r.reviewId} className="rounded-2xl border border-black/8 bg-white p-5">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
+                <span className="font-mono font-bold text-[#172019]">
+                  Order #{r.orderId.slice(-6).toUpperCase()}
+                </span>
+                <span>{formatDateTime(r.createdAt)}</span>
+              </div>
+              <div className="mt-2 flex items-center gap-1 text-sm font-bold text-[#172019]">
+                <Star className="h-4 w-4 fill-[#FFD600] text-[#FFD600]" />
+                <span>{r.rating} / 5</span>
+              </div>
+              {r.comment && <p className="mt-2 text-sm text-neutral-700">{r.comment}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const CustomerNotificationsPage: React.FC = () => {
+  const { user } = useAuth();
+  const [items, setItems] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+    const q = query(
+      collection(db, 'notifications'),
+      where('userId', '==', user.uid),
+      limit(40)
+    );
+    return onSnapshot(q, (snap) => {
+      const sorted = snap.docs
+        .map((d) => d.data() as NotificationItem)
+        .sort((a, b) => {
+          const at = typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt ? (a.createdAt as { toMillis: () => number }).toMillis() : 0;
+          const bt = typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt ? (b.createdAt as { toMillis: () => number }).toMillis() : 0;
+          return bt - at;
+        });
+      setItems(sorted);
+      setLoading(false);
+    });
+  }, [user]);
+
+  if (loading) return <LoadingSkeleton rows={3} />;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <h1 className="font-display text-2xl font-bold text-[#172019]">Notifications</h1>
+      {items.length === 0 ? (
+        <EmptyState
+          title="All caught up"
+          description="Order status updates, rider assignments, and delivery alerts appear here in real time."
+        />
+      ) : (
+        <div className="space-y-3">
+          {items.map((n) => (
+            <div
+              key={n.notificationId}
+              className={`flex items-start justify-between gap-4 rounded-2xl border p-4 ${
+                n.isRead ? 'border-black/8 bg-white' : 'border-[#16A34A]/40 bg-[#16A34A]/5'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#16A34A]" />
+                <div>
+                  <h2 className="text-sm font-bold text-[#172019]">{n.title}</h2>
+                  <p className="mt-0.5 text-xs text-neutral-600">{n.message}</p>
+                  <p className="mt-1 text-[11px] text-neutral-400">{formatDateTime(n.createdAt)}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {n.relatedOrderId && (
+                  <Link
+                    to={`/customer/orders/${n.relatedOrderId}/track`}
+                    className="rounded-lg bg-[#172019] px-3 py-1.5 text-[11px] font-semibold text-white"
+                  >
+                    View
+                  </Link>
+                )}
+                {!n.isRead && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDoc(doc(db, 'notifications', n.notificationId), { isRead: true })
+                    }
+                    className="rounded-lg border border-black/10 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-neutral-50"
+                  >
+                    Mark read
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const CustomerProfilePage: React.FC = () => {
+  const { user, profile, isAdmin, logout } = useAuth();
+  const { showToast } = useToast();
+  const [displayName, setDisplayName] = useState(profile?.displayName || '');
+  const [phone, setPhone] = useState(profile?.phone || '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (profile) {
+      setDisplayName(profile.displayName || '');
+      setPhone(profile.phone || '');
+    }
+  }, [profile]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSaving(true);
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        displayName: displayName.trim(),
+        phone: phone.trim(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast('success', 'Profile updated');
+    } catch (err) {
+      showToast('error', 'Update failed', err instanceof Error ? err.message : 'Unable to save.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <h1 className="font-display text-2xl font-bold text-[#172019]">Account & Settings</h1>
+
+      <form onSubmit={handleSave} className="space-y-4 rounded-2xl border border-black/8 bg-white p-6">
+        <div className="flex items-center justify-between border-b border-black/8 pb-4">
+          <div>
+            <p className="font-display text-base font-bold text-[#172019]">
+              {profile?.displayName || user?.displayName}
+            </p>
+            <p className="text-xs text-neutral-500">
+              {user?.email} · Role: <strong className="capitalize">{profile?.role || 'customer'}</strong>
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
+            <ShieldCheck className="h-4 w-4" />
+            Verified
+          </span>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-semibold">Display Name</label>
+            <input
+              type="text"
+              required
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold">Contact Phone</label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+91 98..."
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : 'Save Changes'}
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 px-4 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </form>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Link
+          to="/customer/addresses"
+          className="flex items-center gap-3 rounded-2xl border border-black/8 bg-white p-4 hover:border-[#16A34A]"
+        >
+          <MapPin className="h-5 w-5 text-[#16A34A]" />
+          <div className="text-xs">
+            <p className="font-bold text-[#172019]">Saved Addresses</p>
+            <p className="text-neutral-500">Edit delivery pins</p>
+          </div>
+        </Link>
+        <Link
+          to="/customer/reviews"
+          className="flex items-center gap-3 rounded-2xl border border-black/8 bg-white p-4 hover:border-[#16A34A]"
+        >
+          <Star className="h-5 w-5 text-[#FFD600]" />
+          <div className="text-xs">
+            <p className="font-bold text-[#172019]">My Reviews</p>
+            <p className="text-neutral-500">Past order ratings</p>
+          </div>
+        </Link>
+        <Link
+          to="/merchant"
+          className="flex items-center gap-3 rounded-2xl border border-black/8 bg-white p-4 hover:border-[#16A34A]"
+        >
+          <Store className="h-5 w-5 text-[#172019]" />
+          <div className="text-xs">
+            <p className="font-bold text-[#172019]">Merchant Portal</p>
+            <p className="text-neutral-500">Run a ZINGO store</p>
+          </div>
+        </Link>
+      </div>
+
+      {isAdmin && (
+        <div className="rounded-2xl border border-[#FFD600] bg-[#FFD600]/15 p-4 flex items-center justify-between">
+          <div className="text-xs">
+            <p className="font-bold text-[#172019]">Super Admin Access Active</p>
+            <p className="text-neutral-700">Open the ZINGO Control Room to manage stores, riders, and settings.</p>
+          </div>
+          <Link
+            to="/admin"
+            className="rounded-xl bg-[#172019] px-4 py-2 text-xs font-bold text-white"
+          >
+            Open Admin
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+};

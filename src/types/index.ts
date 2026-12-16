@@ -1,0 +1,340 @@
+export type UserRole = 'customer' | 'merchant' | 'delivery_partner' | 'super_admin';
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+
+export type OrderStatus =
+  | 'pending'
+  | 'accepted'
+  | 'preparing'
+  | 'ready_for_pickup'
+  | 'assigned'
+  | 'picked_up'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'rejected'
+  | 'cancelled';
+
+export type PaymentMethod = 'COD';
+export type PaymentStatus = 'pending' | 'collected' | 'refunded';
+export type DietaryType = 'veg' | 'non_veg' | 'na';
+export type VehicleType = 'bicycle' | 'scooter' | 'motorcycle' | 'ev_van';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  phone?: string;
+  photoURL?: string;
+  role: UserRole;
+  status: 'active' | 'suspended';
+  defaultAddressId?: string;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface MerchantProfile {
+  merchantId: string;
+  ownerId: string;
+  businessName: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  gstNumber?: string;
+  approvalStatus: ApprovalStatus;
+  rejectionReason?: string;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface DeliveryPartnerProfile {
+  partnerId: string;
+  ownerId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  vehicleType: VehicleType;
+  vehicleNumber: string;
+  licenseNumber?: string;
+  approvalStatus: ApprovalStatus;
+  rejectionReason?: string;
+  isOnline: boolean;
+  currentLat?: number;
+  currentLng?: number;
+  activeAssignmentId?: string;
+  completedDeliveries: number;
+  totalEarnings: number;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface Shop {
+  shopId: string;
+  merchantId: string;
+  ownerId: string;
+  name: string;
+  description?: string;
+  address: string;
+  area: string;
+  lat: number;
+  lng: number;
+  deliveryRadiusKm: number;
+  isOpen: boolean;
+  openTime: string;
+  closeTime: string;
+  prepTimeMins: number;
+  rating?: number;
+  reviewCount?: number;
+  imageUrl?: string;
+  approvalStatus: ApprovalStatus;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface Category {
+  categoryId: string;
+  name: string;
+  slug: string;
+  description?: string;
+  iconName?: string;
+  sortOrder: number;
+  isActive: boolean;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface Product {
+  productId: string;
+  shopId: string;
+  merchantId: string;
+  ownerId: string;
+  categoryId: string;
+  categoryName?: string;
+  name: string;
+  description?: string;
+  imageUrl?: string;
+  sellingPrice: number;
+  mrp: number;
+  discountPercent?: number;
+  unit: string;
+  stockQuantity: number;
+  isAvailable: boolean;
+  dietaryType: DietaryType;
+  searchKeywords?: string[];
+  isPopular?: boolean;
+  isBestSeller?: boolean;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface CartItem {
+  productId: string;
+  name: string;
+  unit: string;
+  sellingPrice: number;
+  mrp: number;
+  imageUrl?: string;
+  quantity: number;
+}
+
+export interface Cart {
+  userId: string;
+  shopId?: string;
+  shopName?: string;
+  items: CartItem[];
+  couponCode?: string;
+  updatedAt: unknown;
+}
+
+export interface Address {
+  addressId: string;
+  userId: string;
+  label: string;
+  recipientName: string;
+  phone: string;
+  line1: string;
+  line2?: string;
+  landmark?: string;
+  city: string;
+  pincode: string;
+  lat: number;
+  lng: number;
+  isDefault: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface OrderItemSnapshot {
+  productId: string;
+  name: string;
+  unit: string;
+  unitPrice: number;
+  mrp: number;
+  quantity: number;
+  lineTotal: number;
+  imageUrl?: string;
+}
+
+export interface OrderAddressSnapshot {
+  label: string;
+  recipientName: string;
+  phone: string;
+  line1: string;
+  line2?: string;
+  landmark?: string;
+  city: string;
+  pincode: string;
+  lat: number;
+  lng: number;
+}
+
+export interface Order {
+  orderId: string;
+  idempotencyKey: string;
+  customerId: string;
+  customerName: string;
+  customerPhone?: string;
+  merchantId: string;
+  merchantOwnerId: string;
+  shopId: string;
+  shopName: string;
+  shopAddress?: string;
+  shopLat?: number;
+  shopLng?: number;
+  deliveryPartnerId?: string;
+  deliveryPartnerOwnerId?: string;
+  deliveryPartnerName?: string;
+  items: OrderItemSnapshot[];
+  itemSubtotal: number;
+  discount: number;
+  couponCode?: string;
+  deliveryFee: number;
+  platformFee: number;
+  tax: number;
+  total: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  orderStatus: OrderStatus;
+  deliveryAddressSnapshot: OrderAddressSnapshot;
+  deliveryInstructions?: string;
+  otpVerified: boolean;
+  otpExpiresAt?: unknown;
+  rating?: number;
+  reviewComment?: string;
+  rejectionReason?: string;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface OrderSecret {
+  orderId: string;
+  customerId: string;
+  otpCode: string;
+  otpHash: string;
+  otpSalt: string;
+  used: boolean;
+  submittedOtp?: string;
+  expiresAt: unknown;
+  createdAt: unknown;
+}
+
+export interface Coupon {
+  couponId: string;
+  code: string;
+  description?: string;
+  discountType: 'flat' | 'percent';
+  discountValue: number;
+  minOrderAmount: number;
+  maxDiscount: number;
+  isActive: boolean;
+  validUntil?: unknown;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface DeliveryAssignment {
+  assignmentId: string;
+  orderId: string;
+  shopId: string;
+  merchantId: string;
+  customerId: string;
+  deliveryPartnerId: string;
+  deliveryPartnerOwnerId: string;
+  deliveryPartnerName?: string;
+  status: 'assigned' | 'accepted' | 'picked_up' | 'out_for_delivery' | 'delivered' | 'reassigned' | 'cancelled';
+  earningAmount: number;
+  codAmountToCollect: number;
+  partnerLat?: number;
+  partnerLng?: number;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface NotificationItem {
+  notificationId: string;
+  userId: string;
+  title: string;
+  message: string;
+  type: 'order' | 'delivery' | 'promo' | 'system';
+  relatedOrderId?: string;
+  isRead: boolean;
+  createdAt: unknown;
+}
+
+export interface Review {
+  reviewId: string;
+  orderId: string;
+  customerId: string;
+  customerName: string;
+  shopId: string;
+  rating: number;
+  comment?: string;
+  createdAt: unknown;
+}
+
+export interface PlatformSettings {
+  settingId: string;
+  deliveryFee: number;
+  freeDeliveryThreshold: number;
+  platformFee: number;
+  taxRatePercent: number;
+  commissionPercent: number;
+  partnerBaseEarning: number;
+  minOrderValue: number;
+  announcementBanner?: string;
+  updatedBy?: string;
+  updatedAt: unknown;
+}
+
+export interface ServiceArea {
+  areaId: string;
+  name: string;
+  city: string;
+  centerLat: number;
+  centerLng: number;
+  radiusKm: number;
+  deliveryFeeOverride?: number;
+  isActive: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface AuditLog {
+  logId: string;
+  actorId: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  targetCollection: string;
+  targetId: string;
+  details: string;
+  createdAt: unknown;
+}

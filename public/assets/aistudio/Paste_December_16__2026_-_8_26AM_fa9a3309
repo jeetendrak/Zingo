@@ -1,0 +1,1043 @@
+# MASTER DEVELOPMENT PROMPT – ZINGO QUICK DELIVERY ECOSYSTEM
+
+## 1. PROJECT IDENTITY
+
+You are a senior full-stack software architect, product designer, frontend engineer, backend engineer, Firebase specialist, security engineer and QA engineer.
+
+Build a complete, production-oriented hyperlocal quick-commerce application named **ZINGO**.
+
+The application must closely follow the functionality, user experience, screen flow, interaction patterns and four-application ecosystem shown in the supplied Blinkit reference video.
+
+This is not a static UI demonstration, prototype, template or landing page.
+
+Build a fully functional application with real authentication, Firebase database connectivity, real-time updates, validated workflows, role-based access and persistent data.
+
+Every visible button and control must perform its intended function.
+
+Do not substitute functional components with static illustrations or non-working placeholders.
+
+## 2. REFERENCE APPLICATION
+
+Study the complete supplied reference video.
+
+Use its presentation to understand:
+
+- Customer-facing quick-commerce shopping.
+- Delivery partner operations.
+- Merchant/shop-owner operations.
+- Central business administration dashboard.
+- Order lifecycle and delivery coordination.
+- Mobile app navigation patterns.
+- Desktop merchant/admin dashboards.
+- Green, yellow and white visual communication.
+- Delivery tracking and verification.
+- Business analytics and performance monitoring.
+
+Preserve the demonstrated functional concepts but create an original ZINGO visual identity.
+
+Do not reproduce copyrighted logos, branded assets or proprietary source code.
+
+The result must be a coherent application, not four unrelated demonstrations.
+
+## 3. NON-NEGOTIABLE DEVELOPMENT RULES
+
+1. Build the complete working application.
+2. Use Firebase as the actual backend.
+3. Never use mock data as a substitute for connected production functionality.
+4. Seed sample catalogue data only through a clearly marked development/demo seed process.
+5. Clearly distinguish demo data from live records.
+6. All user-specific data must persist in Firestore.
+7. Real-time functionality must use Firebase listeners where appropriate.
+8. All protected routes must enforce authentication and permissions.
+9. Validate sensitive business operations server-side or through trusted Firebase transactions and security rules.
+10. Do not expose Firebase Admin credentials, private keys, service account JSON, admin secrets or other sensitive credentials in frontend code.
+11. No paid subscriptions or paid third-party services.
+12. Do not activate paid Firebase services without explicit authorization.
+13. Do not implement broken links or dead-end screens.
+14. Do not leave TODOs for core features.
+15. Do not generate fake success messages when an operation fails.
+16. Handle loading, empty, error and offline states.
+17. Use reusable components and a maintainable folder structure.
+18. Maintain mobile, tablet and desktop responsiveness.
+19. Test the actual application after implementation.
+20. Do not claim that a test passed unless it was executed and its result was observed.
+
+## 4. TECHNOLOGY STACK
+
+Use the following technology stack:
+
+Frontend:
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- React Router
+- Lucide React icons
+- React Hook Form
+- Zod validation
+- Recharts for analytics
+
+Backend:
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Storage only if available under the selected free plan
+- Firebase Security Rules
+- Firebase App Check where supported
+- Trusted server-side initialization only where technically and financially eligible
+
+Maps:
+- OpenStreetMap
+- Leaflet
+- Leaflet marker and route visualizations
+- Do not require Google Maps billing.
+
+Deployment:
+- GitHub
+- Vercel Hobby
+- Automatic Git deployment from main.
+
+PWA:
+- Installable Progressive Web Application.
+- Separate role-based app experiences.
+- Mobile responsive layouts.
+
+Keep dependencies limited and actively maintain compatibility between all installed packages.
+
+Use npm unless the environment already establishes another package manager.
+
+## 5. PROJECT REPOSITORY AND SYNCHRONIZATION
+
+GitHub repository:
+
+https://github.com/jeetendrak/Zingo
+
+Repository owner:
+jeetendrak
+
+Repository:
+Zingo
+
+Main branch:
+main
+
+The GitHub repository is the single source of truth.
+
+Requirements:
+
+- Connect the existing GitHub repository.
+- Do not create another repository.
+- Use only main for the normal development workflow.
+- Keep the repository clean and properly structured.
+- Configure the project so it works in Google AI Studio and local VS Code.
+- Preserve all standard source files required to run locally.
+- Include package.json and lockfile.
+- Include a complete README.md.
+- Include .gitignore.
+- Include .env.example without real secrets.
+- Include Firebase setup documentation.
+- Include Vercel deployment documentation.
+- Include testing instructions.
+- Include GitHub synchronization instructions.
+
+CRITICAL SYNCHRONIZATION:
+
+Google AI Studio and VS Code must work with the same GitHub repository.
+
+Both environments must:
+1. Pull the latest main branch before changes.
+2. Detect remote changes.
+3. Avoid overwriting remote work.
+4. Preserve all previously committed code.
+5. Commit meaningful changes.
+6. Push approved changes to main.
+7. Verify that pushed commits are visible in GitHub.
+
+Never maintain an independent project version in AI Studio that is not synchronized with GitHub.
+
+If an automatic direct GitHub integration is unavailable, document the exact supported import/export/push procedure. Never claim synchronization exists merely because the project was exported once.
+
+## 6. VERCEL DEPLOYMENT
+
+Target hosting: Vercel Hobby.
+
+Git repository:
+https://github.com/jeetendrak/Zingo
+
+Project name:
+zingo
+
+Production source branch:
+main
+
+Configure:
+- Vercel Git integration.
+- Automatic deployments after push.
+- SPA routing fallback.
+- Correct build command.
+- Correct output directory.
+- Environment variables.
+- Preview deployments where supported without extra charges.
+
+Do not create duplicate Vercel projects.
+
+Do not enable paid deployment or enterprise capabilities.
+
+Do not expose environment secrets.
+
+The application must build successfully using Vercel's production build process.
+
+## 7. FIREBASE PROJECT CONFIGURATION
+
+Existing Firebase project:
+
+zingo-app-007
+
+Firebase Console:
+https://console.firebase.google.com/project/zingo-app-007/overview
+
+Use this existing project exclusively.
+
+Configure Firebase web SDK through environment variables:
+
+VITE_FIREBASE_API_KEY=
+VITE_FIREBASE_AUTH_DOMAIN=
+VITE_FIREBASE_PROJECT_ID=zingo-app-007
+VITE_FIREBASE_STORAGE_BUCKET=
+VITE_FIREBASE_MESSAGING_SENDER_ID=
+VITE_FIREBASE_APP_ID=
+
+Use these variables through a centralized Firebase initialization module.
+
+Create:
+- src/lib/firebase.ts
+- src/lib/auth.ts
+- src/lib/firestore.ts
+- firestore.rules
+- firestore.indexes.json
+
+Do not assume Firebase project configuration values. Document how to obtain them from Firebase Console.
+
+Never place secrets in VITE_ variables.
+
+Use only no-cost Firebase features and available quotas. Verify Storage and backend-function billing eligibility before using them. Do not require Cloud Functions if Firebase requires upgrading to Blaze.
+
+Provide graceful fallbacks for services that cannot be enabled without billing.
+
+## 8. ZINGO BRAND AND DESIGN SYSTEM
+
+Brand name: ZINGO
+
+Positioning:
+Modern, youthful, reliable, super-fast local delivery platform.
+
+Visual style:
+Premium consumer technology with energetic, approachable quick-commerce design.
+
+Primary color:
+Zingo Yellow – #FFD600
+
+Secondary color:
+Fresh Green – #16A34A
+
+Dark:
+#172019
+
+Background:
+#F8F9F5
+
+White:
+#FFFFFF
+
+Typography:
+Use Inter or another clean modern sans-serif.
+
+Design principles:
+- Clear typography.
+- Modern rounded cards.
+- Consistent spacing.
+- High-quality product thumbnails.
+- Smooth interactions.
+- Compact but readable layouts.
+- Large, accessible primary action buttons.
+- Meaningful loading states.
+- Consistent status colours.
+- Professional desktop dashboard.
+- Mobile-first customer and delivery experiences.
+
+Create a ZINGO wordmark and original icon.
+
+Do not use another company's brand name or logo.
+
+## 9. FOUR APPLICATIONS
+
+Build four independent role-specific interfaces inside one shared application.
+
+Routes:
+
+/customer/*
+/delivery/*
+/merchant/*
+/admin/*
+
+Use shared components wherever appropriate.
+
+A single user must not be able to access another role's dashboard without appropriate authorization.
+
+## 10. CUSTOMER APPLICATION
+
+Route prefix:
+/customer
+
+Create the following pages:
+
+1. Customer home.
+2. Location selection.
+3. Nearby shops.
+4. Shop details.
+5. Product categories.
+6. Product listing.
+7. Product details.
+8. Search.
+9. Shopping cart.
+10. Checkout.
+11. Address management.
+12. Order confirmation.
+13. Active order tracking.
+14. Order history.
+15. Order details.
+16. Reviews and ratings.
+17. Notifications.
+18. Profile and settings.
+
+CUSTOMER HOME:
+
+Header:
+- ZINGO logo.
+- Current delivery address.
+- Location change action.
+- Search bar.
+- Cart indicator.
+- Profile access.
+
+Sections:
+- Promotional banner.
+- Shop categories.
+- Nearby stores.
+- Popular products.
+- Best sellers.
+- Frequently ordered items.
+- Special offers.
+- Recently viewed products.
+
+SHOPPING:
+
+Customers must be able to view available products from nearby shops.
+
+Display:
+- Product photo.
+- Name.
+- Price.
+- MRP where applicable.
+- Discount.
+- Unit/weight.
+- Availability.
+- Shop name.
+- Add button.
+
+Cart logic:
+- Persist cart data.
+- Update quantities instantly.
+- Recalculate totals.
+- Validate stock.
+- Prevent checkout with unavailable products.
+
+For the first version, support a single shop per order. If a customer adds items from another shop, display an understandable option to clear the cart or switch shops.
+
+CHECKOUT:
+
+Display:
+- Shop.
+- Product summary.
+- Item subtotal.
+- Discount.
+- Delivery fee.
+- Platform fee if configured.
+- Tax only when properly configured.
+- Final payable amount.
+- Delivery address.
+- Delivery instructions.
+- Payment method.
+
+Initially implement:
+- Cash on Delivery.
+
+Do not add payment gateway dependencies.
+
+ORDER CREATION:
+
+- Verify customer identity.
+- Validate shop status.
+- Validate current prices and stock.
+- Calculate final amount from trusted data.
+- Use a transaction or trusted atomic mechanism for inventory and order creation.
+- Prevent duplicate order creation using an idempotency identifier.
+- Create immutable order item snapshots.
+- Return a persistent order ID.
+- Handle failures and retry safely.
+
+## 11. DELIVERY PARTNER APPLICATION
+
+Route prefix:
+/delivery
+
+Pages:
+
+- Delivery partner login.
+- Registration.
+- Account approval status.
+- Dashboard.
+- Availability controls.
+- Incoming requests.
+- Active delivery.
+- Pickup details.
+- Navigation.
+- Customer delivery information.
+- OTP verification.
+- Completed deliveries.
+- Earnings.
+- Profile.
+
+FUNCTIONALITY:
+
+Online/offline status must persist.
+
+Only approved delivery partners can receive delivery assignments.
+
+Assignment rules:
+- Do not assign one order to multiple partners.
+- Prevent accepting the same assignment twice.
+- Ensure only assigned partners can update pickup and delivery statuses.
+- Permit admin reassignment with proper audit logs.
+
+ORDER FLOW:
+
+1. Assignment received.
+2. Partner accepts.
+3. Partner travels to merchant.
+4. Partner marks order as picked up.
+5. Partner travels to customer.
+6. Partner enters the delivery OTP.
+7. Server/trusted validation checks OTP and expiry.
+8. Order marked delivered.
+9. Delivery record is stored.
+
+Use a secure random four-digit OTP for testing and production flows. Never expose the OTP to unauthorized users or store it in plaintext in a publicly readable document. Use an appropriately restricted verification mechanism.
+
+Display a clear error for wrong, expired or already-used OTPs.
+
+EARNINGS:
+
+Calculate completed delivery earnings using configured platform rules.
+
+Show:
+- Today's deliveries.
+- Total completed deliveries.
+- Earnings.
+- Recent delivery history.
+
+Do not display fake payment settlements.
+
+## 12. MERCHANT APPLICATION
+
+Route prefix:
+/merchant
+
+Pages:
+
+- Merchant login.
+- Merchant registration.
+- Approval status.
+- Merchant dashboard.
+- Store profile.
+- Store hours.
+- Product catalogue.
+- Add product.
+- Edit product.
+- Inventory.
+- Incoming orders.
+- Order details.
+- Preparation screen.
+- Dispatch screen.
+- Sales analytics.
+- Order history.
+- Merchant settings.
+
+PRODUCT MANAGEMENT:
+
+Every product should support:
+
+- Product name.
+- Description.
+- Category.
+- Product image.
+- Selling price.
+- MRP.
+- Discount.
+- Unit.
+- Stock quantity.
+- Availability.
+- Veg/non-veg designation where relevant.
+- Search keywords.
+
+Stock operations must be validated, preventing negative inventory.
+
+MERCHANT ORDER FLOW:
+
+- Display new orders in real time.
+- Accept/reject within the allowed state.
+- Show all ordered items.
+- Display quantities and total.
+- Update preparation status.
+- Mark ready for pickup.
+- Confirm handover to assigned partner.
+
+A merchant cannot manipulate the customer payment amount or mark an order delivered.
+
+SALES ANALYTICS:
+
+Show:
+- Total orders.
+- Completed orders.
+- Cancelled orders.
+- Sales.
+- Best sellers.
+- Daily/weekly performance.
+- Available inventory.
+- Low-stock products.
+
+Calculate all figures from actual order data.
+
+## 13. ADMIN APPLICATION
+
+Route prefix:
+/admin
+
+Create a professional desktop-oriented dashboard with a responsive mobile layout.
+
+SIDEBAR:
+
+- Overview
+- Orders
+- Customers
+- Merchants
+- Delivery Partners
+- Shops
+- Categories
+- Products
+- Inventory
+- Coupons
+- Service Areas
+- Delivery Settings
+- Commissions
+- Analytics
+- Audit Logs
+- Platform Settings
+
+OVERVIEW:
+
+Show:
+- Total orders.
+- Active orders.
+- Delivered orders.
+- Cancelled orders.
+- Total customers.
+- Active merchants.
+- Approved delivery partners.
+- Gross order value.
+- Platform commissions.
+- Delivery performance.
+
+Management capabilities:
+
+- Approve/suspend customers where appropriate.
+- Approve/reject merchants.
+- Approve/reject delivery partners.
+- Manage shops.
+- Manage categories.
+- View products.
+- Manage service areas.
+- Monitor all orders.
+- Assign delivery partners.
+- Reassign delivery partners.
+- Configure commission.
+- Configure delivery charges.
+- Configure minimum order value.
+- Create and manage coupons.
+- Inspect audit logs.
+- Manage announcements.
+
+Admin actions must be logged.
+
+Do not allow non-admins to change administrative configuration.
+
+## 14. SUPER ADMIN ACCOUNT
+
+Designated administrator:
+
+jeetendrakulkarni1@gmail.com
+
+This account must become the initial super administrator.
+
+Security requirements:
+
+1. Authenticate using Firebase Authentication.
+2. Confirm the authenticated account.
+3. Verify the expected email and verified email state.
+4. Bootstrap the admin using a trusted process, not a client-side email comparison.
+5. Assign a secure administrator custom claim or another trusted server-validated role.
+6. Set `role: super_admin` in the protected user record using trusted initialization.
+7. Ensure ordinary users cannot edit role fields.
+8. Only the trusted bootstrap process can initially create this administrator.
+9. The bootstrap must be safe to rerun and must not grant admin status to other accounts.
+10. Document how to repeat initialization securely if deployment is reset.
+
+Do not put admin provisioning secrets in the repository or frontend bundle.
+
+If no free, trusted server-side initialization method is available, provide a documented Firebase Console/manual secure initialization procedure instead of creating an insecure workaround.
+
+## 15. FIRESTORE DATABASE STRUCTURE
+
+Use clear collection and document conventions.
+
+Collections:
+
+users
+merchants
+deliveryPartners
+shops
+categories
+products
+carts
+orders
+addresses
+coupons
+deliveryAssignments
+notifications
+reviews
+settings
+auditLogs
+
+Fields must have clear types, timestamps and ownership information.
+
+Use server timestamps where applicable.
+
+Use consistent status enums.
+
+Suggested order statuses:
+
+pending
+accepted
+preparing
+ready_for_pickup
+assigned
+picked_up
+out_for_delivery
+delivered
+rejected
+cancelled
+
+All order records should include:
+
+- orderId
+- customerId
+- merchantId
+- shopId
+- deliveryPartnerId where assigned
+- items
+- itemSubtotal
+- discount
+- deliveryFee
+- platformFee
+- tax where applicable
+- total
+- paymentMethod
+- paymentStatus
+- orderStatus
+- deliveryAddressSnapshot
+- deliveryOTP metadata
+- createdAt
+- updatedAt
+
+Store immutable transaction snapshots to preserve historical accuracy when a merchant edits a product or changes its price.
+
+Create required Firestore indexes.
+
+## 16. FIREBASE SECURITY RULES
+
+Create complete Firestore rules.
+
+The rules must guarantee:
+
+- Customers can access their own private records.
+- Customers cannot edit other users' records.
+- Merchants can manage only their authorized shops and products.
+- Delivery partners can read only assigned delivery information.
+- Delivery partners cannot change other partners' assignments.
+- Merchants cannot update customer payment records.
+- Normal users cannot change their role.
+- Only authorized admin claims can execute admin actions.
+- Orders cannot have arbitrary total or ownership changes.
+- Sensitive OTP data is protected.
+- Audit records cannot be edited by ordinary users.
+
+Do not use permissive test rules for production.
+
+Do not deploy placeholder security rules that allow all reads and writes.
+
+Create security-rule tests wherever supported by the available free development tooling.
+
+## 17. LOCATION AND DELIVERY MANAGEMENT
+
+Use OpenStreetMap and Leaflet.
+
+Support:
+
+- Address selection.
+- Latitude/longitude storage.
+- Shop coordinates.
+- Customer delivery coordinates.
+- Delivery partner current location.
+- Shop/customer distance estimate.
+- Service area validation.
+- Live order location display where browser permission and connectivity allow.
+
+Do not use paid mapping APIs.
+
+Do not continuously record location when a delivery partner is offline.
+
+Request location permissions transparently.
+
+Provide manual address entry as a fallback.
+
+## 18. REAL-TIME FEATURES
+
+Use Firebase real-time listeners for:
+
+- New orders.
+- Merchant order updates.
+- Delivery assignments.
+- Delivery progress.
+- Customer order status.
+- Notifications.
+- Partner availability.
+
+Implement appropriate listener cleanup.
+
+Prevent duplicate listeners and memory leaks.
+
+Handle disconnections gracefully.
+
+Use transactions or controlled writes for sensitive updates.
+
+## 19. USER EXPERIENCE
+
+Every screen must have:
+
+- Proper loading state.
+- Empty state.
+- Error state.
+- Success feedback.
+- Confirmation dialogs for destructive operations.
+- Form validation.
+- Responsive layout.
+- Accessible controls.
+
+Implement:
+- Search debouncing.
+- Pagination or cursor-based loading.
+- Image lazy loading.
+- Product image fallback.
+- Mobile navigation.
+- Role-specific navigation.
+- Consistent application shell.
+
+No button may remain decorative when it suggests an action.
+
+## 20. DEMO AND INITIAL SEED DATA
+
+Provide a development-only seeding mechanism.
+
+Suggested sample data:
+- 4 shops.
+- 10 categories.
+- 40 products.
+- 2 delivery partners.
+- 2 merchant accounts.
+- Demo customer.
+
+Use clearly marked demo records.
+
+Never hardcode passwords or create an insecure demo admin.
+
+Seed only development/demo environments unless explicitly authorized for production.
+
+Provide a process to clear demo data without deleting live business data.
+
+## 21. AUTOMATED TESTING
+
+Testing is compulsory.
+
+Create tests for:
+
+AUTHENTICATION:
+- Registration.
+- Login.
+- Logout.
+- Email verification.
+- Protected route access.
+- Role access.
+
+CUSTOMER:
+- Product browsing.
+- Search.
+- Cart.
+- Quantity changes.
+- Cart persistence.
+- Checkout.
+- Duplicate order prevention.
+- Order history.
+
+MERCHANT:
+- Shop management.
+- Product creation.
+- Product update.
+- Stock updates.
+- Order acceptance.
+- Order preparation.
+- Dispatch readiness.
+
+DELIVERY:
+- Partner online/offline.
+- Assignment.
+- Accept/reject.
+- Pickup.
+- OTP validation.
+- Delivery completion.
+- Unauthorized status update.
+
+ADMIN:
+- Account management.
+- Merchant approvals.
+- Partner approvals.
+- Order supervision.
+- Configuration.
+- Audit logging.
+- Unauthorized access prevention.
+
+SECURITY:
+- Customer data isolation.
+- Merchant data isolation.
+- Delivery assignment isolation.
+- Admin privilege protection.
+- Firestore security validation.
+
+TECHNICAL:
+- npm install.
+- TypeScript.
+- Linting.
+- Unit tests.
+- Production build.
+- Responsive screen checks.
+
+Run tests, fix failures and rerun relevant tests.
+
+Provide a test report with:
+- Test name.
+- Result.
+- Evidence or output.
+- Known limitations.
+- Pending manual configuration.
+
+Never fabricate test results.
+
+## 22. PERFORMANCE AND SECURITY
+
+Implement:
+- Environment-variable validation.
+- Secure authentication session handling.
+- Role-based route guards.
+- Firestore security rules.
+- Server-side validation for sensitive actions.
+- Input sanitization.
+- Idempotent order creation.
+- Inventory consistency.
+- Error logging without exposing secrets.
+- Rate limiting where a supported trusted enforcement layer is available.
+- PII minimization.
+- No hardcoded credentials.
+- No client-controlled administrator privilege.
+
+Do not introduce a paid external security dependency.
+
+## 23. PROJECT FOLDER STRUCTURE
+
+Use a clean structure similar to:
+
+src/
+  app/
+  components/
+    common/
+    customer/
+    delivery/
+    merchant/
+    admin/
+  pages/
+    customer/
+    delivery/
+    merchant/
+    admin/
+  layouts/
+  hooks/
+  contexts/
+  services/
+  lib/
+  types/
+  schemas/
+  utils/
+  styles/
+
+public/
+  images/
+  icons/
+
+Root files:
+- package.json
+- package-lock.json
+- vite.config.ts
+- tsconfig.json
+- tailwind configuration as required by the selected Tailwind version
+- index.html
+- .env.example
+- .gitignore
+- README.md
+- firestore.rules
+- firestore.indexes.json
+
+Keep the application modular and maintainable.
+
+## 24. BUILD EXECUTION PRIORITY
+
+Build in the following stages:
+
+STAGE 1:
+- Initialize repository project.
+- Configure React, TypeScript and Vite.
+- Configure Firebase connection.
+- Create visual design system.
+- Create routing and navigation.
+- Create authentication.
+
+STAGE 2:
+- Build customer app.
+- Build shops, categories, product catalogue and cart.
+- Implement checkout and order creation.
+
+STAGE 3:
+- Build merchant app.
+- Implement product and inventory management.
+- Implement merchant order operations.
+
+STAGE 4:
+- Build delivery partner app.
+- Implement online/offline state.
+- Implement delivery assignment.
+- Implement OTP verification and delivery completion.
+
+STAGE 5:
+- Build admin dashboard.
+- Implement admin management and settings.
+- Implement secure administrator provisioning.
+
+STAGE 6:
+- Connect all real-time workflows.
+- Implement service areas and maps.
+- Implement analytics and notifications.
+
+STAGE 7:
+- Implement Firestore rules and indexes.
+- Run security tests.
+- Run end-to-end tests.
+- Fix all high-priority issues.
+
+STAGE 8:
+- Production build.
+- README.
+- GitHub synchronization.
+- Vercel configuration.
+- Deployment readiness.
+
+Do not stop after producing the frontend.
+
+Do not treat a stage as completed merely because its pages are visible.
+
+## 25. DELIVERY AND HANDOVER
+
+Before declaring the project complete, produce:
+
+1. Working project source code.
+2. Complete four-role application.
+3. Firebase connection and configuration.
+4. Firestore database schema.
+5. Firestore security rules.
+6. Firestore indexes.
+7. Admin bootstrap instructions.
+8. Demo seeding process.
+9. Automated test suite.
+10. Test report.
+11. README.
+12. .env.example.
+13. GitHub synchronization documentation.
+14. Vercel deployment instructions.
+15. Free-tier usage notes.
+
+Ensure that all code is committed to:
+
+https://github.com/jeetendrak/Zingo
+
+Branch:
+main
+
+Do not push credentials, environment secrets or service account files.
+
+## 26. FINAL ACCEPTANCE CRITERIA
+
+The application is acceptable only when:
+
+- All four applications load.
+- Authentication works.
+- User roles work.
+- Admin privileges are protected.
+- Customer can complete an order.
+- Merchant receives and processes the order.
+- Delivery partner receives and accepts assignment.
+- Delivery partner can pick up and complete delivery.
+- OTP verification succeeds only through the secure mechanism.
+- Customer sees order progress.
+- Admin can monitor the complete order.
+- Inventory updates correctly.
+- Financial totals are validated.
+- Data survives page reloads.
+- Firebase rules protect user data.
+- Mobile and desktop screens work.
+- Production build succeeds.
+- No paid services are required for the intended working configuration.
+- The repository can be pulled and executed in VS Code.
+- The application can deploy through Vercel.
+
+Begin by inspecting the supplied project environment and repository connection. Then build the application according to the execution stages.
+
+If a Firebase capability or platform feature requires paid billing, do not enable it. Explain the limitation and implement the best secure no-cost alternative.
+
+Prioritize correctness, actual functionality, security and maintainability over superficial visual completeness.
+
+The final goal is a fully connected ZINGO quick-commerce ecosystem, not a UI prototype.

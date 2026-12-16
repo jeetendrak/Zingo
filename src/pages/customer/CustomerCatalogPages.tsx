@@ -1,0 +1,776 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  Crosshair,
+  MapPin,
+  Minus,
+  Plus,
+  Search as SearchIcon,
+  Star,
+  Store,
+} from 'lucide-react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { db } from '../../lib/firebase';
+import { useCart } from '../../contexts/CartContext';
+import { useToast } from '../../contexts/ToastContext';
+import { useCustomerCatalog } from '../../hooks/useCustomerCatalog';
+import {
+  estimateDeliveryMins,
+  formatCurrency,
+  formatDateTime,
+  haversineDistanceKm,
+  isWithinServiceAreas,
+} from '../../utils/geo';
+import { LeafletMap } from '../../components/common/LeafletMap';
+import { ProductImage } from '../../components/common/ProductImage';
+import { ProductCard } from '../../components/customer/ProductCard';
+import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/common/StateViews';
+import type { Review } from '../../types';
+
+export const CustomerLocationPage: React.FC = () => {
+  const { selectedLocation, setSelectedLocation } = useCart();
+  const { serviceAreas } = useCustomerCatalog();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
+  const [label, setLabel] = useState(selectedLocation.label);
+  const [addressText, setAddressText] = useState(selectedLocation.addressText);
+  const [city, setCity] = useState(selectedLocation.city);
+  const [lat, setLat] = useState(selectedLocation.lat);
+  const [lng, setLng] = useState(selectedLocation.lng);
+  const [detecting, setDetecting] = useState(false);
+
+  const areaCheck = useMemo(
+    () => isWithinServiceAreas(lat, lng, serviceAreas),
+    [lat, lng, serviceAreas]
+  );
+
+  const handleUseBrowserGPS = () => {
+    if (!navigator.geolocation) {
+      showToast('error', 'Geolocation unavailable', 'Enter your address or tap on the map instead.');
+      return;
+    }
+    setDetecting(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const nextLat = Math.round(pos.coords.latitude * 100000) / 100000;
+        const nextLng = Math.round(pos.coords.longitude * 100000) / 100000;
+        setLat(nextLat);
+        setLng(nextLng);
+        setLabel('Current Location');
+        setAddressText(`GPS Pin (${nextLat.toFixed(4)}, ${nextLng.toFixed(4)})`);
+        setDetecting(false);
+        showToast('success', 'Location updated', 'Coordinates captured from your device.');
+      },
+      () => {
+        setDetecting(false);
+        showToast('error', 'Location permission denied', 'Tap anywhere on the map or enter manually.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleSaveLocation = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSelectedLocation({
+      label: label.trim() || 'Delivery Pin',
+      addressText: addressText.trim() || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+      city: city.trim() || 'Bengaluru',
+      lat,
+      lng,
+    });
+    showToast('success', 'Delivery location saved', label || addressText);
+    navigate('/customer');
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#172019]">Select Delivery Location</h1>
+          <p className="text-sm text-neutral-600">
+            Detect GPS, tap the OpenStreetMap pin, or enter your delivery neighborhood manually.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleUseBrowserGPS}
+          disabled={detecting}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019] hover:bg-[#f2cb00] disabled:opacity-50 whitespace-nowrap"
+        >
+          <Crosshair className="h-4 w-4" />
+          {detecting ? 'Detecting...' : 'Use Current GPS'}
+        </button>
+      </div>
+
+      <LeafletMap
+        center={[lat, lng]}
+        zoom={13}
+        markers={[{ id: 'selected', lat, lng, label: label || 'Selected Pin', color: 'green' }]}
+        circles={serviceAreas
+          .filter((a) => a.isActive)
+          .map((a) => ({ lat: a.centerLat, lng: a.centerLng, radiusMeters: a.radiusKm * 1000 }))}
+        onPickLocation={(newLat, newLng) => {
+          setLat(newLat);
+          setLng(newLng);
+        }}
+        heightClass="h-80"
+      />
+
+      <div
+        className={`rounded-2xl border px-4 py-3 text-xs font-medium ${
+          areaCheck.serviceable
+            ? 'border-[#16A34A]/30 bg-[#16A34A]/8 text-[#172019]'
+            : 'border-amber-300 bg-amber-50 text-amber-900'
+        }`}
+      >
+        {areaCheck.serviceable
+          ? `Serviceable zone${areaCheck.matchedArea ? `: ${areaCheck.matchedArea.name}` : ' verified'} — express 10-minute delivery available.`
+          : 'Selected coordinates fall outside active service zones. You can still save the pin or choose a point inside the green radius.'}
+      </div>
+
+      <form onSubmit={handleSaveLocation} className="space-y-4 rounded-2xl border border-black/8 bg-white p-6">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#172019]">Area / Label</label>
+            <input
+              type="text"
+              required
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="Home, Indiranagar"
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#172019]">City</label>
+            <input
+              type="text"
+              required
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm focus:border-[#16A34A] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-[#172019]">Full Street / Landmark</label>
+          <input
+            type="text"
+            required
+            value={addressText}
+            onChange={(e) => setAddressText(e.target.value)}
+            className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm focus:border-[#16A34A] focus:outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-neutral-500">Latitude</label>
+            <input
+              type="number"
+              step="0.00001"
+              value={lat}
+              onChange={(e) => setLat(Number(e.target.value))}
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2 font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-neutral-500">Longitude</label>
+            <input
+              type="number"
+              step="0.00001"
+              value={lng}
+              onChange={(e) => setLng(Number(e.target.value))}
+              className="w-full rounded-xl border border-black/12 px-3.5 py-2 font-mono text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between pt-2">
+          <Link to="/customer/addresses" className="text-xs font-semibold text-[#16A34A] hover:underline">
+            Manage saved addresses
+          </Link>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-[#16A34A] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#15803D]"
+          >
+            Confirm Location
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+export const CustomerNearbyShopsPage: React.FC = () => {
+  const { selectedLocation } = useCart();
+  const { shops, loading, error, reload } = useCustomerCatalog();
+
+  const sortedShops = useMemo(() => {
+    return [...shops]
+      .map((s) => ({
+        shop: s,
+        distanceKm: haversineDistanceKm(selectedLocation.lat, selectedLocation.lng, s.lat, s.lng),
+      }))
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [shops, selectedLocation.lat, selectedLocation.lng]);
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#172019]">Nearby ZINGO Stores</h1>
+          <p className="text-sm text-neutral-600">
+            Showing {sortedShops.length} approved stores near {selectedLocation.label}
+          </p>
+        </div>
+        <Link
+          to="/customer/location"
+          className="rounded-xl border border-black/10 bg-white px-4 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
+        >
+          Change Pin
+        </Link>
+      </div>
+
+      {sortedShops.length === 0 ? (
+        <EmptyState title="No nearby stores" description="No approved stores are active yet." />
+      ) : (
+        <>
+          <LeafletMap
+            center={[selectedLocation.lat, selectedLocation.lng]}
+            zoom={12}
+            markers={[
+              { id: 'me', lat: selectedLocation.lat, lng: selectedLocation.lng, label: 'You', color: 'yellow' },
+              ...sortedShops.map(({ shop }) => ({
+                id: shop.shopId,
+                lat: shop.lat,
+                lng: shop.lng,
+                label: shop.name,
+                color: 'green' as const,
+              })),
+            ]}
+            heightClass="h-64"
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {sortedShops.map(({ shop, distanceKm }) => (
+              <Link
+                key={shop.shopId}
+                to={`/customer/shops/${shop.shopId}`}
+                className="flex gap-4 rounded-2xl border border-black/8 bg-white p-4 transition-shadow hover:shadow-sm"
+              >
+                <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#EAECE4]">
+                  {shop.imageUrl ? (
+                    <img src={shop.imageUrl} alt={shop.name} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-neutral-400">
+                      <Store className="h-6 w-6" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <span className={shop.isOpen ? 'text-[#16A34A]' : 'text-red-600'}>
+                      {shop.isOpen ? 'Open now' : 'Closed'}
+                    </span>
+                    <span className="text-neutral-400">·</span>
+                    <span className="text-neutral-600 tabular-nums">
+                      {estimateDeliveryMins(distanceKm, shop.prepTimeMins)} mins
+                    </span>
+                  </div>
+                  <h2 className="mt-1 truncate font-display text-base font-bold text-[#172019]">
+                    {shop.name}
+                  </h2>
+                  <p className="mt-0.5 line-clamp-1 text-xs text-neutral-500">{shop.address}</p>
+                  <div className="mt-2 flex items-center gap-2 text-xs text-neutral-600 tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#172019]">
+                      <Star className="h-3.5 w-3.5 fill-[#FFD600] text-[#FFD600]" />
+                      {(shop.rating ?? 4.7).toFixed(1)}
+                    </span>
+                    <span>·</span>
+                    <span>{distanceKm.toFixed(1)} km away</span>
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+export const CustomerShopDetailsPage: React.FC = () => {
+  const { shopId } = useParams<{ shopId: string }>();
+  const { selectedLocation } = useCart();
+  const { shops, categories, products, loading, error, reload } = useCustomerCatalog();
+  const [selectedCat, setSelectedCat] = useState<string>('all');
+  const [reviews, setReviews] = useState<Review[]>([]);
+
+  useEffect(() => {
+    if (!shopId) return;
+    getDocs(
+      query(collection(db, 'reviews'), where('shopId', '==', shopId), limit(20))
+    )
+      .then((snap) =>
+        setReviews(
+          snap.docs
+            .map((d) => d.data() as Review)
+            .sort((a, b) => {
+              const at = typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt ? (a.createdAt as { toMillis: () => number }).toMillis() : 0;
+              const bt = typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt ? (b.createdAt as { toMillis: () => number }).toMillis() : 0;
+              return bt - at;
+            })
+        )
+      )
+      .catch(() => setReviews([]));
+  }, [shopId]);
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+
+  const shop = shops.find((s) => s.shopId === shopId);
+  if (!shop) {
+    return (
+      <EmptyState
+        title="Store not found"
+        description="This store may be offline or removed."
+        action={
+          <Link to="/customer/shops" className="rounded-xl bg-[#172019] px-4 py-2 text-xs font-semibold text-white">
+            Browse Stores
+          </Link>
+        }
+      />
+    );
+  }
+
+  const shopProducts = products.filter((p) => p.shopId === shop.shopId);
+  const filteredProducts =
+    selectedCat === 'all'
+      ? shopProducts
+      : shopProducts.filter((p) => p.categoryId === selectedCat);
+  const distKm = haversineDistanceKm(selectedLocation.lat, selectedLocation.lng, shop.lat, shop.lng);
+
+  return (
+    <div className="space-y-6">
+      <Link to="/customer/shops" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+        <ArrowLeft className="h-3.5 w-3.5" />
+        All Stores
+      </Link>
+
+      <div className="overflow-hidden rounded-3xl border border-black/8 bg-white">
+        <div className="grid md:grid-cols-12">
+          <div className="p-6 md:col-span-8">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-neutral-500">
+              <span className={shop.isOpen ? 'text-[#16A34A]' : 'text-red-600'}>
+                {shop.isOpen ? 'Open for Delivery' : 'Currently Closed'}
+              </span>
+              <span>·</span>
+              <span>{shop.openTime} – {shop.closeTime}</span>
+              <span>·</span>
+              <span className="tabular-nums">{distKm.toFixed(1)} km away</span>
+            </div>
+            <h1 className="mt-2 font-display text-2xl font-extrabold text-[#172019]">{shop.name}</h1>
+            <p className="mt-1.5 text-sm text-neutral-600">{shop.description || shop.address}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-neutral-600">
+              <span className="inline-flex items-center gap-1 font-bold text-[#172019]">
+                <Star className="h-4 w-4 fill-[#FFD600] text-[#FFD600]" />
+                {(shop.rating ?? 4.7).toFixed(1)} ({shop.reviewCount ?? reviews.length} ratings)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-4 w-4 text-[#16A34A]" />
+                {estimateDeliveryMins(distKm, shop.prepTimeMins)} mins estimated
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-4 w-4 text-neutral-400" />
+                {shop.address}
+              </span>
+            </div>
+          </div>
+          <div className="h-44 md:col-span-4 md:h-auto bg-[#EAECE4]">
+            {shop.imageUrl && (
+              <img src={shop.imageUrl} alt={shop.name} className="h-full w-full object-cover" />
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <button
+          type="button"
+          onClick={() => setSelectedCat('all')}
+          className={`rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+            selectedCat === 'all'
+              ? 'bg-[#172019] text-white'
+              : 'border border-black/10 bg-white text-neutral-700 hover:bg-neutral-50'
+          }`}
+        >
+          All ({shopProducts.length})
+        </button>
+        {categories.map((c) => {
+          const count = shopProducts.filter((p) => p.categoryId === c.categoryId).length;
+          if (count === 0) return null;
+          return (
+            <button
+              key={c.categoryId}
+              type="button"
+              onClick={() => setSelectedCat(c.categoryId)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                selectedCat === c.categoryId
+                  ? 'bg-[#172019] text-white'
+                  : 'border border-black/10 bg-white text-neutral-700 hover:bg-neutral-50'
+              }`}
+            >
+              {c.name} ({count})
+            </button>
+          );
+        })}
+      </div>
+
+      {filteredProducts.length === 0 ? (
+        <EmptyState title="No matching products" description="Try another category filter." />
+      ) : (
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+          {filteredProducts.map((p) => (
+            <ProductCard key={p.productId} product={p} shop={shop} />
+          ))}
+        </div>
+      )}
+
+      {reviews.length > 0 && (
+        <section className="rounded-2xl border border-black/8 bg-white p-6">
+          <h2 className="font-display text-lg font-bold text-[#172019]">Recent Customer Reviews</h2>
+          <div className="mt-4 divide-y divide-black/6">
+            {reviews.map((r) => (
+              <div key={r.reviewId} className="py-3 first:pt-0 last:pb-0">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#172019]">{r.customerName}</span>
+                  <span className="text-neutral-400">{formatDateTime(r.createdAt)}</span>
+                </div>
+                <div className="mt-1 flex items-center gap-1 text-xs font-semibold text-[#172019]">
+                  <Star className="h-3.5 w-3.5 fill-[#FFD600] text-[#FFD600]" />
+                  <span>{r.rating}/5</span>
+                </div>
+                {r.comment && <p className="mt-1 text-sm text-neutral-600">{r.comment}</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};
+
+export const CustomerCategoriesPage: React.FC = () => {
+  const { categories, products, loading, error, reload } = useCustomerCatalog();
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+
+  return (
+    <div className="space-y-6">
+      <h1 className="font-display text-2xl font-bold text-[#172019]">Product Categories</h1>
+      {categories.length === 0 ? (
+        <EmptyState title="No categories yet" description="Categories will appear once configured." />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {categories.map((cat) => {
+            const count = products.filter((p) => p.categoryId === cat.categoryId).length;
+            return (
+              <Link
+                key={cat.categoryId}
+                to={`/customer/categories/${cat.categoryId}`}
+                className="flex items-center justify-between rounded-2xl border border-black/8 bg-white p-5 hover:border-[#16A34A]"
+              >
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#172019]">{cat.name}</h2>
+                  <p className="mt-1 text-xs text-neutral-500">{cat.description || `${count} products available`}</p>
+                </div>
+                <span className="font-mono text-xs font-bold text-[#16A34A]">{count} items</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const CustomerProductListingPage: React.FC = () => {
+  const { categoryId } = useParams<{ categoryId?: string }>();
+  const { categories, products, shops, loading, error, reload } = useCustomerCatalog();
+  const [sortBy, setSortBy] = useState<'default' | 'price_asc' | 'price_desc'>('default');
+  const [pageSize, setPageSize] = useState(16);
+
+  const shopMap = useMemo(() => new Map(shops.map((s) => [s.shopId, s])), [shops]);
+  const activeCategory = categories.find((c) => c.categoryId === categoryId);
+
+  const filtered = useMemo(() => {
+    const base = categoryId ? products.filter((p) => p.categoryId === categoryId) : products;
+    const copy = [...base];
+    if (sortBy === 'price_asc') copy.sort((a, b) => a.sellingPrice - b.sellingPrice);
+    if (sortBy === 'price_desc') copy.sort((a, b) => b.sellingPrice - a.sellingPrice);
+    return copy;
+  }, [products, categoryId, sortBy]);
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+
+  const visible = filtered.slice(0, pageSize);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#172019]">
+            {activeCategory ? activeCategory.name : 'All Products'}
+          </h1>
+          <p className="text-sm text-neutral-500">{filtered.length} products available</p>
+        </div>
+
+        <select
+          aria-label="Sort products"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-semibold text-[#172019]"
+        >
+          <option value="default">Featured</option>
+          <option value="price_asc">Price: Low to High</option>
+          <option value="price_desc">Price: High to Low</option>
+        </select>
+      </div>
+
+      {visible.length === 0 ? (
+        <EmptyState title="No products found" description="Try browsing another category or store." />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+            {visible.map((p) => (
+              <ProductCard key={p.productId} product={p} shop={shopMap.get(p.shopId)} />
+            ))}
+          </div>
+          {visible.length < filtered.length && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setPageSize((s) => s + 16)}
+                className="rounded-xl border border-black/12 bg-white px-6 py-2.5 text-xs font-bold text-[#172019] hover:bg-neutral-50"
+              >
+                Load More Products ({filtered.length - visible.length} remaining)
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+export const CustomerProductDetailsPage: React.FC = () => {
+  const { productId } = useParams<{ productId: string }>();
+  const { products, shops, loading, error, reload } = useCustomerCatalog();
+  const { cart, addToCart, updateQuantity, markProductViewed } = useCart();
+
+  useEffect(() => {
+    if (productId) markProductViewed(productId);
+  }, [productId, markProductViewed]);
+
+  if (loading) return <LoadingSkeleton rows={3} />;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+
+  const product = products.find((p) => p.productId === productId);
+  if (!product) {
+    return (
+      <EmptyState
+        title="Product not found"
+        description="This item may have been removed by the store."
+        action={
+          <Link to="/customer/products" className="rounded-xl bg-[#172019] px-4 py-2 text-xs font-semibold text-white">
+            Browse Products
+          </Link>
+        }
+      />
+    );
+  }
+
+  const shop = shops.find((s) => s.shopId === product.shopId);
+  const cartItem = cart.items.find((i) => i.productId === product.productId);
+  const qtyInCart = cartItem?.quantity || 0;
+  const discountPct =
+    product.mrp > product.sellingPrice
+      ? Math.round(((product.mrp - product.sellingPrice) / product.mrp) * 100)
+      : 0;
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <Link to="/customer/products" className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+        <ArrowLeft className="h-3.5 w-3.5" />
+        Back to Products
+      </Link>
+
+      <div className="grid gap-6 rounded-3xl border border-black/8 bg-white p-6 md:grid-cols-12">
+        <div className="overflow-hidden rounded-2xl bg-[#F8F9F5] md:col-span-6">
+          <ProductImage src={product.imageUrl} alt={product.name} className="aspect-[4/3] w-full" />
+        </div>
+
+        <div className="flex flex-col justify-between md:col-span-6">
+          <div>
+            <p className="text-xs font-semibold text-[#16A34A]">
+              {product.categoryName || 'Grocery'} · {product.unit}
+            </p>
+            <h1 className="mt-2 font-display text-2xl font-extrabold text-[#172019]">{product.name}</h1>
+            <p className="mt-3 text-sm leading-relaxed text-neutral-600">
+              {product.description || 'Freshly packed and dispatched from our nearby partner dark store.'}
+            </p>
+
+            {shop && (
+              <Link
+                to={`/customer/shops/${shop.shopId}`}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#F8F9F5] px-3.5 py-2 text-xs font-semibold text-[#172019] hover:bg-[#EAECE4]"
+              >
+                <Store className="h-4 w-4 text-[#16A34A]" />
+                <span>Sold by {shop.name}</span>
+              </Link>
+            )}
+          </div>
+
+          <div className="mt-6 border-t border-black/8 pt-5">
+            <div className="flex items-baseline gap-3">
+              <span className="font-mono text-2xl font-bold text-[#172019] tabular-nums">
+                {formatCurrency(product.sellingPrice)}
+              </span>
+              {product.mrp > product.sellingPrice && (
+                <>
+                  <span className="font-mono text-sm text-neutral-400 line-through tabular-nums">
+                    {formatCurrency(product.mrp)}
+                  </span>
+                  <span className="text-xs font-bold text-[#16A34A]">{discountPct}% OFF</span>
+                </>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">
+              {product.stockQuantity > 0
+                ? `${product.stockQuantity} units in stock · Instant 10-min dispatch`
+                : 'Currently out of stock'}
+            </p>
+
+            <div className="mt-5 flex items-center gap-3">
+              {qtyInCart > 0 ? (
+                <div className="inline-flex h-12 items-center rounded-xl bg-[#16A34A] text-white">
+                  <button
+                    type="button"
+                    onClick={() => updateQuantity(product.productId, qtyInCart - 1)}
+                    className="flex h-12 w-12 items-center justify-center rounded-l-xl hover:bg-[#15803D]"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <span className="px-4 font-mono text-sm font-bold tabular-nums">{qtyInCart}</span>
+                  <button
+                    type="button"
+                    onClick={() => shop && addToCart(product, shop)}
+                    className="flex h-12 w-12 items-center justify-center rounded-r-xl hover:bg-[#15803D]"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!shop || !product.isAvailable || product.stockQuantity <= 0}
+                  onClick={() => shop && addToCart(product, shop)}
+                  className="min-h-[48px] flex-1 rounded-xl bg-[#16A34A] px-6 py-3 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-40"
+                >
+                  Add to Cart
+                </button>
+              )}
+
+              <Link
+                to="/customer/cart"
+                className="inline-flex min-h-[48px] items-center rounded-xl border border-black/12 px-5 py-3 text-sm font-semibold text-[#172019] hover:bg-neutral-50"
+              >
+                View Cart
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const CustomerSearchPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialQuery = searchParams.get('q') || '';
+  const [term, setTerm] = useState(initialQuery);
+  const [debounced, setDebounced] = useState(initialQuery);
+  const { products, shops, loading, error, reload } = useCustomerCatalog();
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebounced(term.trim().toLowerCase());
+      if (term.trim()) {
+        setSearchParams({ q: term.trim() }, { replace: true });
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [term, setSearchParams]);
+
+  const shopMap = useMemo(() => new Map(shops.map((s) => [s.shopId, s])), [shops]);
+
+  const results = useMemo(() => {
+    if (!debounced) return products.slice(0, 12);
+    return products.filter((p) => {
+      const shopName = shopMap.get(p.shopId)?.name.toLowerCase() || '';
+      const haystack = [
+        p.name.toLowerCase(),
+        p.categoryName?.toLowerCase() || '',
+        p.description?.toLowerCase() || '',
+        shopName,
+        ...(p.searchKeywords || []).map((k) => k.toLowerCase()),
+      ].join(' ');
+      return haystack.includes(debounced);
+    });
+  }, [debounced, products, shopMap]);
+
+  if (loading) return <LoadingSkeleton rows={4} />;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-[#172019]">Search ZINGO Catalogue</h1>
+        <div className="relative mt-3 max-w-xl">
+          <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+          <input
+            type="search"
+            autoFocus
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            placeholder="Search milk, tomatoes, croissants, noodles..."
+            className="w-full rounded-xl border border-black/12 bg-white py-3 pl-10 pr-4 text-sm text-[#172019] focus:border-[#16A34A] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {results.length === 0 ? (
+        <EmptyState
+          title={`No matches for "${term}"`}
+          description="Try searching for another product, category, or store name."
+        />
+      ) : (
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+          {results.map((p) => (
+            <ProductCard key={p.productId} product={p} shop={shopMap.get(p.shopId)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "ZINGO",
+  "description": "Hyperlocal 10-minute quick-commerce delivery ecosystem with Customer, Merchant Store, Delivery Partner, and Admin applications.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
