@@ -689,6 +689,9 @@ export const MerchantCataloguePage: React.FC<{
                       </span>{' '}
                       <span className="line-through text-neutral-400">{formatCurrency(prod.mrp)}</span>
                     </p>
+                    {prod.description && (
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-neutral-400">{prod.description}</p>
+                    )}
                   </div>
                 </div>
 

@@ -34,7 +34,7 @@ export function useCustomerCatalog(): CatalogState {
         await Promise.all([
           getDocs(query(collection(db, 'shops'), where('approvalStatus', '==', 'approved'), limit(30))),
           getDocs(query(collection(db, 'categories'), where('isActive', '==', true), limit(30))),
-          getDocs(query(collection(db, 'products'), where('isAvailable', '==', true), limit(100))),
+          getDocs(query(collection(db, 'products'), where('isAvailable', '==', true), limit(250))),
           getDocs(query(collection(db, 'coupons'), where('isActive', '==', true), limit(20))),
           getDocs(query(collection(db, 'serviceAreas'), where('isActive', '==', true), limit(20))),
           fetchPlatformSettings(),

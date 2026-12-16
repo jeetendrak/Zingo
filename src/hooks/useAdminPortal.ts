@@ -99,7 +99,7 @@ export function useAdminPortal() {
             .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
         );
       }),
-      onSnapshot(query(collection(db, 'products'), limit(200)), (snap) => {
+      onSnapshot(query(collection(db, 'products'), limit(300)), (snap) => {
         setProducts(snap.docs.map((d) => d.data() as Product));
       }),
       onSnapshot(query(collection(db, 'coupons'), limit(50)), (snap) => {

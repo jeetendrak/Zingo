@@ -8,6 +8,8 @@ import {
   Cookie,
   Croissant,
   CupSoda,
+  Flame,
+  Heart,
   Home,
   MapPin,
   Milk,
@@ -39,6 +41,8 @@ const CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>
   Soup,
   Wheat,
   Coffee,
+  Flame,
+  Heart,
   Sparkles,
   Home,
 };
@@ -234,7 +238,7 @@ export const CustomerHomePage: React.FC = () => {
                 onClick={handleSeedDemo}
                 className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
               >
-                {seeding ? 'Seeding Demo Ecosystem...' : 'Seed Demo Stores & 40 Products'}
+                {seeding ? 'Seeding Demo Ecosystem...' : 'Seed Demo Stores & 88 Grocery Products'}
               </button>
             ) : (
               <Link
@@ -259,8 +263,8 @@ export const CustomerHomePage: React.FC = () => {
                 View all
               </Link>
             </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 lg:grid-cols-10">
-              {categories.slice(0, 10).map((cat) => {
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+              {categories.slice(0, 12).map((cat) => {
                 const IconComp = (cat.iconName && CATEGORY_ICONS[cat.iconName]) || Package;
                 return (
                   <Link

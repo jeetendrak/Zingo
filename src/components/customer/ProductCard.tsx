@@ -69,14 +69,35 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, shop }) => {
           {product.name}
         </Link>
 
-        {shop && (
-          <Link
-            to={`/customer/shops/${shop.shopId}`}
-            className="mt-0.5 block truncate text-[11px] text-neutral-500 hover:underline"
-          >
-            {shop.name}
-          </Link>
+        {product.description && (
+          <p className="mt-1 line-clamp-1 text-[11px] text-neutral-500" title={product.description}>
+            {product.description}
+          </p>
         )}
+
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+          {shop ? (
+            <Link
+              to={`/customer/shops/${shop.shopId}`}
+              className="min-w-0 truncate text-neutral-500 hover:underline"
+            >
+              {shop.name}
+            </Link>
+          ) : (
+            <span />
+          )}
+          <span
+            className={`shrink-0 font-mono font-semibold tabular-nums whitespace-nowrap ${
+              outOfStock
+                ? 'text-red-600'
+                : product.stockQuantity <= 10
+                ? 'text-amber-700'
+                : 'text-[#16A34A]'
+            }`}
+          >
+            {outOfStock ? '0 in hand' : `${product.stockQuantity} in hand`}
+          </span>
+        </div>
       </div>
 
       <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t border-black/5">
