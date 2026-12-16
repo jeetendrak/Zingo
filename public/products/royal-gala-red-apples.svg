@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF1F2"/>
+      <stop offset="100%" stop-color="#FFE4E6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <rect width="400" height="300" fill="url(#bg)"/>
+  <circle cx="200" cy="145" r="125" fill="url(#glow)"/>
+  <ellipse cx="200" cy="242" rx="105" ry="14" fill="#0f172a" fill-opacity="0.08"/>
+  <g filter="url(#sh)">
+    <g transform="translate(160,162)">
+      <path d="M0,-36 C-28,-46 -52,-20 -46,16 C-40,48 -18,54 0,46 C18,54 40,48 46,16 C52,-20 28,-46 0,-36Z" fill="#DC2626"/>
+      <ellipse cx="-18" cy="-8" rx="9" ry="18" transform="rotate(-18 -18 -8)" fill="#FCA5A5" opacity="0.5"/>
+      <path d="M0,-34 Q4,-54 12,-58" stroke="#78350F" stroke-width="4" stroke-linecap="round"/>
+      <path d="M4,-48 Q24,-62 28,-44 Q14,-36 4,-48Z" fill="#16A34A"/>
+    </g>
+    <g transform="translate(242,172)">
+      <path d="M0,-34 C-26,-44 -48,-18 -42,14 C-36,44 -16,50 0,42 C16,50 36,44 42,14 C48,-18 26,-44 0,-34Z" fill="#EF4444"/>
+      <ellipse cx="-16" cy="-6" rx="8" ry="16" transform="rotate(-18 -16 -6)" fill="#FECACA" opacity="0.55"/>
+      <path d="M0,-32 Q4,-50 10,-54" stroke="#78350F" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

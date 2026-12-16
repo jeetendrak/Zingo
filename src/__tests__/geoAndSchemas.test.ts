@@ -17,10 +17,10 @@ import {
 import type { ServiceArea } from '../types';
 
 describe('Geo distance, ETA, and service area coverage', () => {
-  it('computes realistic Haversine distance between Indiranagar and Koramangala', () => {
-    const km = haversineDistanceKm(12.9784, 77.6408, 12.9352, 77.6245);
-    expect(km).toBeGreaterThan(4);
-    expect(km).toBeLessThan(6.5);
+  it('computes realistic Haversine distance between Pashan and Sus Gaon in Pune', () => {
+    const km = haversineDistanceKm(18.5362, 73.7927, 18.5468, 73.7604);
+    expect(km).toBeGreaterThan(2.5);
+    expect(km).toBeLessThan(5);
   });
 
   it('bounds delivery ETA sensibly by distance and prep time', () => {
@@ -28,15 +28,15 @@ describe('Geo distance, ETA, and service area coverage', () => {
     expect(estimateDeliveryMins(5, 5)).toBe(23);
   });
 
-  it('detects active service area coverage accurately', () => {
+  it('detects active service area coverage accurately across Pashan & Sus Gaon', () => {
     const areas: ServiceArea[] = [
       {
         areaId: 'a1',
-        name: 'Indiranagar Zone',
-        city: 'Bengaluru',
-        centerLat: 12.9784,
-        centerLng: 77.6408,
-        radiusKm: 5,
+        name: 'Pashan, Sus Gaon & Sutarwadi Zone',
+        city: 'Pune',
+        centerLat: 18.543,
+        centerLng: 73.779,
+        radiusKm: 6,
         isActive: true,
         createdAt: null,
         updatedAt: null,
@@ -44,20 +44,20 @@ describe('Geo distance, ETA, and service area coverage', () => {
       {
         areaId: 'a2',
         name: 'Inactive Zone',
-        city: 'Bengaluru',
-        centerLat: 13.1,
-        centerLng: 77.7,
+        city: 'Pune',
+        centerLat: 18.68,
+        centerLng: 73.92,
         radiusKm: 10,
         isActive: false,
         createdAt: null,
         updatedAt: null,
       },
     ];
-    const inside = isWithinServiceAreas(12.975, 77.638, areas);
+    const inside = isWithinServiceAreas(18.5503, 73.7942, areas);
     expect(inside.serviceable).toBe(true);
     expect(inside.matchedArea?.areaId).toBe('a1');
 
-    const outside = isWithinServiceAreas(13.1, 77.7, areas);
+    const outside = isWithinServiceAreas(18.68, 73.92, areas);
     expect(outside.serviceable).toBe(false);
     expect(outside.matchedArea).toBeNull();
   });
@@ -105,11 +105,11 @@ describe('Zod validation schemas across all 4 portals', () => {
         businessName: 'FreshBasket Mart',
         ownerName: 'Ramesh',
         phone: '+91 9800011223',
-        shopName: 'ZINGO Indiranagar',
-        shopAddress: '100 Feet Road, Indiranagar',
-        shopArea: 'Indiranagar',
-        lat: 12.9784,
-        lng: 77.6408,
+        shopName: 'ZINGO Pashan',
+        shopAddress: 'Pashan-Sus Road, Pashan, Pune',
+        shopArea: 'Pashan',
+        lat: 18.5362,
+        lng: 73.7927,
       }).success
     ).toBe(true);
 
@@ -118,7 +118,7 @@ describe('Zod validation schemas across all 4 portals', () => {
         fullName: 'Sonu Verma',
         phone: '+91 9800077889',
         vehicleType: 'scooter',
-        vehicleNumber: 'KA-01-ZNG-1010',
+        vehicleNumber: 'MH-12-ZNG-1010',
       }).success
     ).toBe(true);
 
@@ -127,11 +127,11 @@ describe('Zod validation schemas across all 4 portals', () => {
         label: 'Home',
         recipientName: 'Aarav',
         phone: '+91 9876543210',
-        line1: '24 Main Road',
-        city: 'Bengaluru',
-        pincode: '560038',
-        lat: 12.97,
-        lng: 77.64,
+        line1: 'Sus Gaon Main Road',
+        city: 'Pune',
+        pincode: '411021',
+        lat: 18.5468,
+        lng: 73.7604,
         isDefault: true,
       }).success
     ).toBe(true);

@@ -17,6 +17,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency } from '../../utils/geo';
 import { LeafletMap } from '../../components/common/LeafletMap';
+import { DEFAULT_PUNE_LOCATION } from '../../constants/locations';
 import type { Coupon, PlatformSettings, ServiceArea } from '../../types';
 
 export const AdminCouponsPage: React.FC<{ coupons: Coupon[] }> = ({ coupons }) => {
@@ -131,9 +132,9 @@ export const AdminServiceAreasPage: React.FC<{ serviceAreas: ServiceArea[] }> = 
     resolver: zodResolver(serviceAreaSchema),
     defaultValues: {
       name: '',
-      city: 'Bengaluru',
-      centerLat: 12.9716,
-      centerLng: 77.5946,
+      city: DEFAULT_PUNE_LOCATION.city,
+      centerLat: DEFAULT_PUNE_LOCATION.lat,
+      centerLng: DEFAULT_PUNE_LOCATION.lng,
       radiusKm: 6,
       isActive: true,
     },
@@ -159,9 +160,9 @@ export const AdminServiceAreasPage: React.FC<{ serviceAreas: ServiceArea[] }> = 
     });
     form.reset({
       name: '',
-      city: 'Bengaluru',
-      centerLat: 12.9716,
-      centerLng: 77.5946,
+      city: DEFAULT_PUNE_LOCATION.city,
+      centerLat: DEFAULT_PUNE_LOCATION.lat,
+      centerLng: DEFAULT_PUNE_LOCATION.lng,
       radiusKm: 6,
       isActive: true,
     });
@@ -178,7 +179,7 @@ export const AdminServiceAreasPage: React.FC<{ serviceAreas: ServiceArea[] }> = 
           className="space-y-3 rounded-2xl border border-black/8 bg-white p-5 lg:col-span-5"
         >
           <h2 className="font-display text-base font-bold text-[#172019]">Create Delivery Zone</h2>
-          <input {...form.register('name')} placeholder="Zone name (e.g., Whitefield)" className="w-full rounded-xl border border-black/12 px-3.5 py-2 text-sm" />
+          <input {...form.register('name')} placeholder="Zone name (e.g., Sus Gaon & Pashan)" className="w-full rounded-xl border border-black/12 px-3.5 py-2 text-sm" />
           <div className="grid grid-cols-2 gap-3">
             <input {...form.register('city')} placeholder="City" className="rounded-xl border border-black/12 px-3.5 py-2 text-sm" />
             <input type="number" step="0.5" {...form.register('radiusKm', { valueAsNumber: true })} placeholder="Radius km" className="rounded-xl border border-black/12 px-3.5 py-2 text-sm" />

@@ -361,7 +361,7 @@ export const MerchantAnalyticsPage: React.FC<{
       .slice(0, 6);
   }, [delivered]);
 
-  const lowStock = products.filter((p) => p.stockQuantity <= 8);
+  const lowStock = products.filter((p) => p.stockQuantity < 10);
 
   return (
     <div className="space-y-6">

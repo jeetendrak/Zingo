@@ -19,6 +19,7 @@ import {
 } from 'recharts';
 import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { createAppNotification } from '../../lib/alerts';
 import { logAdminAudit } from '../../lib/firestore';
 import { clearDemoEcosystem, seedDemoEcosystem } from '../../services/seedService';
 import { useToast } from '../../contexts/ToastContext';
@@ -90,7 +91,7 @@ export const AdminOverviewPage: React.FC<{
       showToast(
         'success',
         'Demo Ecosystem Seeded',
-        `Added ${res.counts.shops} shops, ${res.counts.categories} categories, ${res.counts.products} products.`
+        `Added ${res.counts.shops} Pune shops, ${res.counts.categories} categories, ${res.counts.products} products${res.counts.refillAlerts ? `, ${res.counts.refillAlerts} refill alerts` : ''}.`
       );
     } catch (err) {
       showToast('error', 'Seed failed', err instanceof Error ? err.message : 'Unable to seed demo data.');
@@ -291,8 +292,8 @@ export const AdminOrdersPage: React.FC<{
           status: 'assigned',
           earningAmount: settings.partnerBaseEarning,
           codAmountToCollect: reassignOrder.total,
-          partnerLat: partner.currentLat ?? reassignOrder.shopLat ?? 12.9716,
-          partnerLng: partner.currentLng ?? reassignOrder.shopLng ?? 77.5946,
+          partnerLat: partner.currentLat ?? reassignOrder.shopLat ?? 18.5362,
+          partnerLng: partner.currentLng ?? reassignOrder.shopLng ?? 73.7927,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
@@ -305,6 +306,20 @@ export const AdminOrdersPage: React.FC<{
       });
 
       await batch.commit();
+      await createAppNotification({
+        userId: partner.ownerId,
+        title: `New Delivery Assigned #${reassignOrder.orderId.slice(-6).toUpperCase()}`,
+        message: `Pick up from ${reassignOrder.shopName} and deliver COD ₹${reassignOrder.total} to ${reassignOrder.customerName}.`,
+        type: 'delivery',
+        relatedOrderId: reassignOrder.orderId,
+      });
+      await createAppNotification({
+        userId: reassignOrder.customerId,
+        title: 'Delivery Partner Assigned',
+        message: `${partner.fullName} has been assigned to deliver your order from ${reassignOrder.shopName}.`,
+        type: 'delivery',
+        relatedOrderId: reassignOrder.orderId,
+      });
       await logAdminAudit({
         action: 'REASSIGN_DELIVERY_PARTNER',
         targetCollection: 'orders',

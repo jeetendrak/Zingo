@@ -5,7 +5,9 @@ import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { AuthProvider } from './contexts/AuthContext';
 import { CartProvider } from './contexts/CartContext';
+import { NotificationProvider } from './contexts/NotificationContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { AlertsCenterPage, NotificationDrawer } from './components/common/NotificationCenter';
 import { PortalLandingPage } from './pages/PortalLandingPage';
 
 // Customer Portal
@@ -224,6 +226,7 @@ const MerchantPortalRoutes: React.FC = () => {
         <Route path="orders" element={<MerchantOrdersPage orders={orders} />} />
         <Route path="orders/:orderId" element={<MerchantOrderDetailsPage orders={orders} />} />
         <Route path="analytics" element={<MerchantAnalyticsPage orders={orders} products={products} />} />
+        <Route path="alerts" element={<AlertsCenterPage portal="merchant" />} />
         <Route path="settings" element={<MerchantSettingsPage merchant={merchant} />} />
         <Route path="*" element={<Navigate to="/merchant" replace />} />
       </Routes>
@@ -345,6 +348,7 @@ const AdminPortalRoutes: React.FC = () => {
           element={<AdminPlatformConfigPage settings={settings} section="commissions" />}
         />
         <Route path="analytics" element={<AdminAnalyticsPage orders={orders} settings={settings} />} />
+        <Route path="alerts" element={<AlertsCenterPage portal="admin" />} />
         <Route path="audit-logs" element={<AdminAuditLogsPage auditLogs={auditLogs} />} />
         <Route
           path="settings"
@@ -378,46 +382,49 @@ export default function App() {
         <AuthProvider>
           <CartProvider>
             <BrowserRouter>
-              <OfflineIndicator />
-              <Routes>
-                <Route path="/" element={<PortalLandingPage />} />
-                <Route path="/customer/*" element={<CustomerPortalRoutes />} />
-                <Route
-                  path="/merchant/*"
-                  element={
-                    <ProtectedRoute
-                      portalTitle="ZINGO Merchant Portal"
-                      portalSubtitle="Sign in with a verified account to register or manage your dark store."
-                    >
-                      <MerchantPortalRoutes />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/delivery/*"
-                  element={
-                    <ProtectedRoute
-                      portalTitle="ZINGO Delivery Partner App"
-                      portalSubtitle="Sign in with a verified account to accept pickups and verify 4-digit delivery OTPs."
-                    >
-                      <DeliveryPortalRoutes />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/admin/*"
-                  element={
-                    <ProtectedRoute
-                      requiredRole="super_admin"
-                      portalTitle="ZINGO Admin Control Room"
-                      portalSubtitle="Restricted to verified Super Admin accounts."
-                    >
-                      <AdminPortalRoutes />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route path="*" element={<NotFoundPage />} />
-              </Routes>
+              <NotificationProvider>
+                <OfflineIndicator />
+                <NotificationDrawer />
+                <Routes>
+                  <Route path="/" element={<PortalLandingPage />} />
+                  <Route path="/customer/*" element={<CustomerPortalRoutes />} />
+                  <Route
+                    path="/merchant/*"
+                    element={
+                      <ProtectedRoute
+                        portalTitle="ZINGO Merchant Portal"
+                        portalSubtitle="Sign in with a verified account to register or manage your dark store."
+                      >
+                        <MerchantPortalRoutes />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/delivery/*"
+                    element={
+                      <ProtectedRoute
+                        portalTitle="ZINGO Delivery Partner App"
+                        portalSubtitle="Sign in with a verified account to accept pickups and verify 4-digit delivery OTPs."
+                      >
+                        <DeliveryPortalRoutes />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/admin/*"
+                    element={
+                      <ProtectedRoute
+                        requiredRole="super_admin"
+                        portalTitle="ZINGO Admin Control Room"
+                        portalSubtitle="Restricted to verified Super Admin accounts."
+                      >
+                        <AdminPortalRoutes />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Routes>
+              </NotificationProvider>
             </BrowserRouter>
           </CartProvider>
         </AuthProvider>

@@ -28,6 +28,7 @@ import { LeafletMap } from '../../components/common/LeafletMap';
 import { ProductImage } from '../../components/common/ProductImage';
 import { ProductCard } from '../../components/customer/ProductCard';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/common/StateViews';
+import { PUNE_QUICK_LOCATIONS } from '../../constants/locations';
 import type { Review } from '../../types';
 
 export const CustomerLocationPage: React.FC = () => {
@@ -78,7 +79,7 @@ export const CustomerLocationPage: React.FC = () => {
     setSelectedLocation({
       label: label.trim() || 'Delivery Pin',
       addressText: addressText.trim() || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
-      city: city.trim() || 'Bengaluru',
+      city: city.trim() || 'Pune',
       lat,
       lng,
     });
@@ -104,6 +105,38 @@ export const CustomerLocationPage: React.FC = () => {
           <Crosshair className="h-4 w-4" />
           {detecting ? 'Detecting...' : 'Use Current GPS'}
         </button>
+      </div>
+
+      <div className="rounded-2xl border border-black/8 bg-white p-4">
+        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+          Popular Pune Delivery Hubs (411021)
+        </p>
+        <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {PUNE_QUICK_LOCATIONS.map((area) => {
+            const active = label.toLowerCase() === area.label.toLowerCase();
+            return (
+              <button
+                key={area.id}
+                type="button"
+                onClick={() => {
+                  setLabel(area.label);
+                  setAddressText(area.addressText);
+                  setCity(area.city);
+                  setLat(area.lat);
+                  setLng(area.lng);
+                }}
+                className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                  active
+                    ? 'border-[#16A34A] bg-[#16A34A]/10 text-[#172019]'
+                    : 'border-black/10 bg-[#F8F9F5] text-[#172019] hover:border-[#16A34A]/50'
+                }`}
+              >
+                <p className="text-xs font-bold">{area.label}</p>
+                <p className="truncate text-[11px] text-neutral-500">{area.addressText}</p>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <LeafletMap
@@ -141,7 +174,7 @@ export const CustomerLocationPage: React.FC = () => {
               required
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Home, Indiranagar"
+              placeholder="Home, Pashan"
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm focus:border-[#16A34A] focus:outline-none"
             />
           </div>

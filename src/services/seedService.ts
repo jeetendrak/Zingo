@@ -1,5 +1,6 @@
 import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch, type DocumentReference } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { buildRefillEmailPayload, DEFAULT_SUPER_ADMIN_EMAIL, LOW_STOCK_THRESHOLD } from '../lib/alerts';
 import { logAdminAudit } from '../lib/firestore';
 import type { DietaryType } from '../types';
 
@@ -20,14 +21,14 @@ const DEMO_CATEGORIES = [
 
 const DEMO_SHOPS = [
   {
-    shopId: 'shop_zingo_greenpark',
+    shopId: 'shop_zingo_pashan',
     merchantId: 'mrc_demo_ramesh',
-    name: 'ZINGO Fresh Mart · Indiranagar',
-    description: '24/7 hyperlocal dark store delivering farm produce, dairy, cosmetics, and pantry staples in under 10 minutes.',
-    address: '100 Feet Road, HAL 2nd Stage, Indiranagar',
-    area: 'Indiranagar',
-    lat: 12.9784,
-    lng: 77.6408,
+    name: 'ZINGO Fresh Mart · Pashan',
+    description: '24/7 hyperlocal dark store in Pashan delivering farm produce, dairy, cosmetics, and staples in under 10 minutes.',
+    address: 'Pashan-Sus Road, Near Balaji Chowk, Pashan, Pune 411021',
+    area: 'Pashan',
+    lat: 18.5362,
+    lng: 73.7927,
     deliveryRadiusKm: 6,
     isOpen: true,
     openTime: '06:00',
@@ -38,14 +39,14 @@ const DEMO_SHOPS = [
     imageUrl: '/src/assets/images/zingo_dark_store_1797390403501.jpg',
   },
   {
-    shopId: 'shop_zingo_koramangala',
+    shopId: 'shop_zingo_susgaon',
     merchantId: 'mrc_demo_ramesh',
-    name: 'Koramangala Daily Needs',
-    description: 'Neighborhood kirana & express dark store for snacks, cold beverages, dairy, and late-night cravings.',
-    address: '80 Feet Road, 4th Block, Koramangala',
-    area: 'Koramangala',
-    lat: 12.9352,
-    lng: 77.6245,
+    name: 'Sus Gaon Daily Needs',
+    description: 'Neighborhood kirana & express dark store serving Sus Gaon and Sus Khind with fresh dairy, snacks, and cold drinks.',
+    address: 'Sus Gaon Main Road, Near Vidya Valley, Sus Gaon, Pune 411021',
+    area: 'Sus Gaon',
+    lat: 18.5468,
+    lng: 73.7604,
     deliveryRadiusKm: 6,
     isOpen: true,
     openTime: '07:00',
@@ -56,14 +57,14 @@ const DEMO_SHOPS = [
     imageUrl: '/src/assets/images/zingo_branded_hero_1797391935013.jpg',
   },
   {
-    shopId: 'shop_zingo_hsr',
+    shopId: 'shop_zingo_sutarwadi',
     merchantId: 'mrc_demo_ananya',
-    name: 'HSR Organic Pantry',
-    description: 'Curated organic produce, artisan bakery, cold-pressed oils, and clean beauty essentials.',
-    address: '27th Main Road, Sector 1, HSR Layout',
-    area: 'HSR Layout',
-    lat: 12.9121,
-    lng: 77.6446,
+    name: 'Sutarwadi Organic Pantry',
+    description: 'Curated organic produce, artisan bakery, cold-pressed oils, and clean beauty essentials for Sutarwadi & Pashan.',
+    address: 'Sutarwadi Chowk, Pashan-Sus Road, Sutarwadi, Pune 411021',
+    area: 'Sutarwadi',
+    lat: 18.5458,
+    lng: 73.7845,
     deliveryRadiusKm: 5,
     isOpen: true,
     openTime: '06:30',
@@ -74,14 +75,14 @@ const DEMO_SHOPS = [
     imageUrl: '/src/assets/images/zingo_fresh_produce_1797390403624.jpg',
   },
   {
-    shopId: 'shop_zingo_mgroad',
+    shopId: 'shop_zingo_baner_link',
     merchantId: 'mrc_demo_ananya',
-    name: 'City Center Express · MG Road',
-    description: 'Central Bengaluru express store stocked with beverages, bakery, cosmetics, and workday essentials.',
-    address: 'Church Street Cross, MG Road',
-    area: 'MG Road',
-    lat: 12.9756,
-    lng: 77.6066,
+    name: 'Baner Pashan Link Express',
+    description: 'West Pune express store on Baner Pashan Link Road stocked with beverages, bakery, cosmetics, and daily groceries.',
+    address: 'Baner Pashan Link Road, Near Rolling Hills, Pune 411021',
+    area: 'Baner Pashan Link Road',
+    lat: 18.5503,
+    lng: 73.7942,
     deliveryRadiusKm: 6,
     isOpen: true,
     openTime: '07:00',
@@ -104,9 +105,17 @@ interface ProductSeed {
   diet: DietaryType;
   details: string;
   keywords: string[];
-  img: string;
+  img?: string;
   popular?: boolean;
   best?: boolean;
+}
+
+export function getProductImageSlugPath(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return `/products/${slug}.svg`;
 }
 
 const IMG_PRODUCE = '/src/assets/images/zingo_fresh_produce_1797390403624.jpg';
@@ -115,7 +124,7 @@ const IMG_SNACKS = '/src/assets/images/zingo_snacks_drinks_1797390407019.jpg';
 const IMG_STORE = '/src/assets/images/zingo_dark_store_1797390403501.jpg';
 const IMG_HERO = '/src/assets/images/zingo_branded_hero_1797391935013.jpg';
 
-const PRODUCT_SEEDS: ProductSeed[] = [
+export const PRODUCT_SEEDS: ProductSeed[] = [
   // 1. Fruits & Veg (14)
   {
     name: 'Hybrid Red Tomatoes',
@@ -287,7 +296,7 @@ const PRODUCT_SEEDS: ProductSeed[] = [
     price: 149,
     mrp: 195,
     unit: '2 pcs',
-    stockQty: 14,
+    stockQty: 6,
     diet: 'veg',
     details: 'Creamy, buttery imported Hass avocados hand-sorted for toast, guacamole, and protein bowls.',
     keywords: ['avocado', 'guacamole', 'superfood'],
@@ -386,7 +395,7 @@ const PRODUCT_SEEDS: ProductSeed[] = [
     price: 545,
     mrp: 620,
     unit: '500 ml',
-    stockQty: 26,
+    stockQty: 7,
     diet: 'veg',
     details: 'Slow-simmered bilona-style granular cow ghee with rich nutty aroma for rotis, dal, and sweets.',
     keywords: ['ghee', 'cow ghee', 'clarified butter'],
@@ -1321,8 +1330,19 @@ type BatchOp =
   | { type: 'set'; ref: DocumentReference; data: Record<string, unknown> }
   | { type: 'delete'; ref: DocumentReference };
 
-async function commitChunkedOps(ops: BatchOp[]): Promise<void> {
-  const CHUNK_SIZE = 400;
+function rethrowOrHandleFirestoreError(
+  error: unknown,
+  op: OperationType,
+  fallbackPath: string
+): never {
+  if (error instanceof Error && error.message.startsWith('{"error":')) {
+    throw error;
+  }
+  handleFirestoreError(error, op, fallbackPath);
+}
+
+async function commitChunkedOps(ops: BatchOp[], stepLabel: string): Promise<void> {
+  const CHUNK_SIZE = 10;
   for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
     const batch = writeBatch(db);
     const slice = ops.slice(i, i + CHUNK_SIZE);
@@ -1333,77 +1353,132 @@ async function commitChunkedOps(ops: BatchOp[]): Promise<void> {
         batch.delete(op.ref);
       }
     }
-    await batch.commit();
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `${stepLabel}/chunk_${Math.floor(i / CHUNK_SIZE) + 1}`);
+    }
   }
 }
+
+const DEMO_COUPONS = [
+  { couponId: 'cpn_save20', code: 'SAVE20', description: 'Flat ₹20 off on orders ₹99+', discountType: 'flat', discountValue: 20, minOrderAmount: 99, maxDiscount: 20, isActive: true },
+  { couponId: 'cpn_zingo15', code: 'ZINGO15', description: '15% off up to ₹60 on ₹149+', discountType: 'percent', discountValue: 15, minOrderAmount: 149, maxDiscount: 60, isActive: true },
+  { couponId: 'cpn_first50', code: 'FIRST50', description: 'Flat ₹50 off on orders ₹249+', discountType: 'flat', discountValue: 50, minOrderAmount: 249, maxDiscount: 50, isActive: true },
+];
+
+const DEMO_AREAS = [
+  { areaId: 'area_pune_pashan_sus', name: 'Pashan, Sus Gaon & Sutarwadi Zone', city: 'Pune', centerLat: 18.543, centerLng: 73.779, radiusKm: 8, isActive: true },
+  { areaId: 'area_pune_baner_link', name: 'Baner Pashan Link & West Pune Zone', city: 'Pune', centerLat: 18.548, centerLng: 73.791, radiusKm: 10, isActive: true },
+];
+
+const LEGACY_BENGALURU_IDS = {
+  shops: ['shop_zingo_greenpark', 'shop_zingo_koramangala', 'shop_zingo_hsr', 'shop_zingo_mgroad'],
+  areas: ['area_bengaluru_east', 'area_bengaluru_central'],
+};
 
 export async function seedDemoEcosystem(): Promise<{ counts: Record<string, number> }> {
   const user = auth.currentUser;
   if (!user) throw new Error('Admin sign-in required to seed demo data.');
 
   try {
-    // Clean up any pre-existing demo records & demo service areas first so every write is a clean create
-    const cleanupOps: BatchOp[] = [];
-    const demoCollections = ['products', 'shops', 'categories', 'merchants', 'deliveryPartners', 'coupons'];
+    // 0. Clean up any pre-existing demo records & deterministic IDs first so every write is a clean create
+    const deleteRefs = new Map<string, DocumentReference>();
+    const demoCollections = ['products', 'shops', 'categories', 'merchants', 'deliveryPartners', 'coupons', 'refillAlerts', 'notifications'];
     for (const colName of demoCollections) {
-      const snap = await getDocs(query(collection(db, colName), where('isDemo', '==', true)));
-      for (const docSnap of snap.docs) {
-        cleanupOps.push({ type: 'delete', ref: docSnap.ref });
+      try {
+        const snap = await getDocs(query(collection(db, colName), where('isDemo', '==', true)));
+        for (const docSnap of snap.docs) {
+          deleteRefs.set(`${colName}/${docSnap.id}`, docSnap.ref);
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, `demo_seed/cleanup_list_${colName}`);
       }
-    }
-    const areas = [
-      { areaId: 'area_bengaluru_east', name: 'Indiranagar & Koramangala Zone', city: 'Bengaluru', centerLat: 12.956, centerLng: 77.632, radiusKm: 8, isActive: true },
-      { areaId: 'area_bengaluru_central', name: 'MG Road & HSR Express Zone', city: 'Bengaluru', centerLat: 12.944, centerLng: 77.625, radiusKm: 10, isActive: true },
-    ];
-    const areaIds = new Set(areas.map((a) => a.areaId));
-    const areasSnap = await getDocs(collection(db, 'serviceAreas'));
-    for (const areaDoc of areasSnap.docs) {
-      if (areaIds.has(areaDoc.id)) {
-        cleanupOps.push({ type: 'delete', ref: areaDoc.ref });
-      }
-    }
-    if (cleanupOps.length > 0) {
-      await commitChunkedOps(cleanupOps);
     }
 
-    const ops: BatchOp[] = [];
+    // Also clear any legacy demo docs that match deterministic IDs even if isDemo wasn't set
+    const deterministicIds: Record<string, Set<string>> = {
+      categories: new Set(DEMO_CATEGORIES.map((c) => c.categoryId)),
+      shops: new Set([...DEMO_SHOPS.map((s) => s.shopId), ...LEGACY_BENGALURU_IDS.shops]),
+      merchants: new Set(['mrc_demo_ramesh', 'mrc_demo_ananya']),
+      deliveryPartners: new Set(['dp_demo_sonu', 'dp_demo_vikram']),
+      coupons: new Set(DEMO_COUPONS.map((c) => c.couponId)),
+      serviceAreas: new Set([...DEMO_AREAS.map((a) => a.areaId), ...LEGACY_BENGALURU_IDS.areas]),
+      settings: new Set(['platform']),
+    };
+
+    for (const [colName, idSet] of Object.entries(deterministicIds)) {
+      try {
+        const snap = await getDocs(collection(db, colName));
+        for (const docSnap of snap.docs) {
+          if (idSet.has(docSnap.id)) {
+            deleteRefs.set(`${colName}/${docSnap.id}`, docSnap.ref);
+          }
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, `demo_seed/cleanup_scan_${colName}`);
+      }
+    }
+
+    try {
+      const demoShopIds = [...DEMO_SHOPS.map((s) => s.shopId), ...LEGACY_BENGALURU_IDS.shops];
+      const demoShopProductsSnap = await getDocs(
+        query(collection(db, 'products'), where('shopId', 'in', demoShopIds))
+      );
+      for (const docSnap of demoShopProductsSnap.docs) {
+        deleteRefs.set(`products/${docSnap.id}`, docSnap.ref);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'demo_seed/cleanup_scan_products');
+    }
+
+    const cleanupOps: BatchOp[] = Array.from(deleteRefs.values()).map((ref) => ({ type: 'delete', ref }));
+    if (cleanupOps.length > 0) {
+      await commitChunkedOps(cleanupOps, 'demo_seed/cleanup_delete');
+    }
 
     // 1. Platform Settings
-    ops.push({
-      type: 'set',
-      ref: doc(db, 'settings', 'platform'),
-      data: {
-        settingId: 'platform',
-        deliveryFee: 25,
-        freeDeliveryThreshold: 199,
-        platformFee: 3,
-        taxRatePercent: 0,
-        commissionPercent: 12,
-        partnerBaseEarning: 40,
-        minOrderValue: 49,
-        announcementBanner: '10-minute delivery across active ZINGO zones · Use code SAVE20 on orders ₹99+',
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      },
-    });
+    await commitChunkedOps(
+      [
+        {
+          type: 'set',
+          ref: doc(db, 'settings', 'platform'),
+          data: {
+            settingId: 'platform',
+            deliveryFee: 25,
+            freeDeliveryThreshold: 199,
+            platformFee: 3,
+            taxRatePercent: 0,
+            commissionPercent: 12,
+            partnerBaseEarning: 40,
+            minOrderValue: 49,
+            announcementBanner: '10-minute delivery across active ZINGO zones · Use code SAVE20 on orders ₹99+',
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          },
+        },
+      ],
+      'demo_seed/settings'
+    );
 
     // 2. Service Areas
-    for (const area of areas) {
-      ops.push({
-        type: 'set',
+    await commitChunkedOps(
+      DEMO_AREAS.map((area) => ({
+        type: 'set' as const,
         ref: doc(db, 'serviceAreas', area.areaId),
         data: {
           ...area,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      })),
+      'demo_seed/serviceAreas'
+    );
 
     // 3. Categories (12)
-    for (const cat of DEMO_CATEGORIES) {
-      ops.push({
-        type: 'set',
+    await commitChunkedOps(
+      DEMO_CATEGORIES.map((cat) => ({
+        type: 'set' as const,
         ref: doc(db, 'categories', cat.categoryId),
         data: {
           ...cat,
@@ -1412,96 +1487,101 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      })),
+      'demo_seed/categories'
+    );
 
     // 4. Demo Merchants (2) & Demo Delivery Partners (2)
-    ops.push({
-      type: 'set',
-      ref: doc(db, 'merchants', 'mrc_demo_ramesh'),
-      data: {
-        merchantId: 'mrc_demo_ramesh',
-        ownerId: user.uid,
-        businessName: 'Ramesh Fresh Enterprises (Demo)',
-        ownerName: 'Ramesh Sharma',
-        email: 'demo-merchant-1@zingo.local',
-        phone: '+91 98000 11223',
-        gstNumber: '29DEMO0001A1Z5',
-        approvalStatus: 'approved',
-        isDemo: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-    ops.push({
-      type: 'set',
-      ref: doc(db, 'merchants', 'mrc_demo_ananya'),
-      data: {
-        merchantId: 'mrc_demo_ananya',
-        ownerId: user.uid,
-        businessName: 'Ananya Organic Foods (Demo)',
-        ownerName: 'Ananya Rao',
-        email: 'demo-merchant-2@zingo.local',
-        phone: '+91 98000 44556',
-        gstNumber: '29DEMO0002B1Z8',
-        approvalStatus: 'approved',
-        isDemo: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-
-    ops.push({
-      type: 'set',
-      ref: doc(db, 'deliveryPartners', 'dp_demo_sonu'),
-      data: {
-        partnerId: 'dp_demo_sonu',
-        ownerId: user.uid,
-        fullName: 'Sonu Verma (Demo)',
-        email: 'demo-rider-1@zingo.local',
-        phone: '+91 98000 77889',
-        vehicleType: 'scooter',
-        vehicleNumber: 'KA-01-ZNG-4827',
-        licenseNumber: 'KA0120230004827',
-        approvalStatus: 'approved',
-        isOnline: true,
-        currentLat: 12.976,
-        currentLng: 77.638,
-        completedDeliveries: 15,
-        totalEarnings: 640,
-        isDemo: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
-    ops.push({
-      type: 'set',
-      ref: doc(db, 'deliveryPartners', 'dp_demo_vikram'),
-      data: {
-        partnerId: 'dp_demo_vikram',
-        ownerId: user.uid,
-        fullName: 'Vikram Nair (Demo)',
-        email: 'demo-rider-2@zingo.local',
-        phone: '+91 98000 99001',
-        vehicleType: 'motorcycle',
-        vehicleNumber: 'KA-03-ZNG-7781',
-        licenseNumber: 'KA0320220007781',
-        approvalStatus: 'approved',
-        isOnline: false,
-        currentLat: 12.934,
-        currentLng: 77.621,
-        completedDeliveries: 12,
-        totalEarnings: 480,
-        isDemo: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-    });
+    await commitChunkedOps(
+      [
+        {
+          type: 'set',
+          ref: doc(db, 'merchants', 'mrc_demo_ramesh'),
+          data: {
+            merchantId: 'mrc_demo_ramesh',
+            ownerId: user.uid,
+            businessName: 'Ramesh Fresh Enterprises (Demo)',
+            ownerName: 'Ramesh Sharma',
+            email: 'demo-merchant-1@zingo.local',
+            phone: '+91 98000 11223',
+            gstNumber: '29DEMO0001A1Z5',
+            approvalStatus: 'approved',
+            isDemo: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+        {
+          type: 'set',
+          ref: doc(db, 'merchants', 'mrc_demo_ananya'),
+          data: {
+            merchantId: 'mrc_demo_ananya',
+            ownerId: user.uid,
+            businessName: 'Ananya Organic Foods (Demo)',
+            ownerName: 'Ananya Rao',
+            email: 'demo-merchant-2@zingo.local',
+            phone: '+91 98000 44556',
+            gstNumber: '29DEMO0002B1Z8',
+            approvalStatus: 'approved',
+            isDemo: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+        {
+          type: 'set',
+          ref: doc(db, 'deliveryPartners', 'dp_demo_sonu'),
+          data: {
+            partnerId: 'dp_demo_sonu',
+            ownerId: user.uid,
+            fullName: 'Sonu Verma (Demo)',
+            email: 'demo-rider-1@zingo.local',
+            phone: '+91 98000 77889',
+            vehicleType: 'scooter',
+            vehicleNumber: 'MH-12-ZNG-4827',
+            licenseNumber: 'MH1220230004827',
+            approvalStatus: 'approved',
+            isOnline: true,
+            currentLat: 18.538,
+            currentLng: 73.79,
+            completedDeliveries: 15,
+            totalEarnings: 640,
+            isDemo: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+        {
+          type: 'set',
+          ref: doc(db, 'deliveryPartners', 'dp_demo_vikram'),
+          data: {
+            partnerId: 'dp_demo_vikram',
+            ownerId: user.uid,
+            fullName: 'Vikram Nair (Demo)',
+            email: 'demo-rider-2@zingo.local',
+            phone: '+91 98000 99001',
+            vehicleType: 'motorcycle',
+            vehicleNumber: 'MH-12-ZNG-7781',
+            licenseNumber: 'MH1220220007781',
+            approvalStatus: 'approved',
+            isOnline: false,
+            currentLat: 18.547,
+            currentLng: 73.765,
+            completedDeliveries: 12,
+            totalEarnings: 480,
+            isDemo: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+      ],
+      'demo_seed/merchants_partners'
+    );
 
     // 5. Demo Shops (4)
-    for (const shop of DEMO_SHOPS) {
-      ops.push({
-        type: 'set',
+    await commitChunkedOps(
+      DEMO_SHOPS.map((shop) => ({
+        type: 'set' as const,
         ref: doc(db, 'shops', shop.shopId),
         data: {
           ...shop,
@@ -1511,18 +1591,14 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      })),
+      'demo_seed/shops'
+    );
 
     // 6. Demo Coupons (3)
-    const coupons = [
-      { couponId: 'cpn_save20', code: 'SAVE20', description: 'Flat ₹20 off on orders ₹99+', discountType: 'flat', discountValue: 20, minOrderAmount: 99, maxDiscount: 20, isActive: true },
-      { couponId: 'cpn_zingo15', code: 'ZINGO15', description: '15% off up to ₹60 on ₹149+', discountType: 'percent', discountValue: 15, minOrderAmount: 149, maxDiscount: 60, isActive: true },
-      { couponId: 'cpn_first50', code: 'FIRST50', description: 'Flat ₹50 off on orders ₹249+', discountType: 'flat', discountValue: 50, minOrderAmount: 249, maxDiscount: 50, isActive: true },
-    ];
-    for (const c of coupons) {
-      ops.push({
-        type: 'set',
+    await commitChunkedOps(
+      DEMO_COUPONS.map((c) => ({
+        type: 'set' as const,
         ref: doc(db, 'coupons', c.couponId),
         data: {
           ...c,
@@ -1530,18 +1606,93 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-    }
+      })),
+      'demo_seed/coupons'
+    );
 
     // 7. Full Everyday Grocery, Dairy, Veg, Cosmetics & Household Catalogue (88 unique SKUs)
-    let productCount = 0;
-    for (let i = 0; i < PRODUCT_SEEDS.length; i++) {
-      const item = PRODUCT_SEEDS[i];
+    const alertOps: BatchOp[] = [];
+    const notifOps: BatchOp[] = [];
+
+    const productOps: BatchOp[] = PRODUCT_SEEDS.map((item, i) => {
       const shop = DEMO_SHOPS[i % DEMO_SHOPS.length];
       const productId = `prd_demo_${String(i + 1).padStart(2, '0')}`;
+      const imageUrl = getProductImageSlugPath(item.name);
       const discountPercent = item.mrp > item.price ? Math.round(((item.mrp - item.price) / item.mrp) * 100) : 0;
 
-      ops.push({
+      if (item.stockQty < LOW_STOCK_THRESHOLD) {
+        const alertId = `alr_demo_${productId}`;
+        const built = buildRefillEmailPayload({
+          alertId,
+          productId,
+          productName: item.name,
+          categoryId: item.cat,
+          categoryName: item.catName,
+          unit: item.unit,
+          imageUrl,
+          shopId: shop.shopId,
+          shopName: shop.name,
+          shopArea: shop.area,
+          merchantId: shop.merchantId,
+          merchantOwnerId: user.uid,
+          recipientEmail: user.email || DEFAULT_SUPER_ADMIN_EMAIL,
+          currentStock: item.stockQty,
+          sellingPrice: item.price,
+          mrp: item.mrp,
+        });
+
+        alertOps.push({
+          type: 'set',
+          ref: doc(db, 'refillAlerts', alertId),
+          data: {
+            alertId,
+            productId,
+            productName: item.name,
+            categoryId: item.cat,
+            categoryName: item.catName,
+            unit: item.unit,
+            imageUrl,
+            shopId: shop.shopId,
+            shopName: shop.name,
+            shopArea: shop.area,
+            merchantId: shop.merchantId,
+            merchantOwnerId: user.uid,
+            recipientEmail: built.recipientEmail,
+            currentStock: item.stockQty,
+            threshold: LOW_STOCK_THRESHOLD,
+            suggestedRefillQty: built.suggestedRefillQty,
+            sellingPrice: item.price,
+            mrp: item.mrp,
+            emailStatus: 'manual_ready',
+            emailSubject: built.emailSubject,
+            emailBody: built.emailBody,
+            isResolved: false,
+            isDemo: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        });
+
+        const notificationId = `ntf_demo_${productId}`;
+        notifOps.push({
+          type: 'set',
+          ref: doc(db, 'notifications', notificationId),
+          data: {
+            notificationId,
+            userId: user.uid,
+            title: `Refill Needed: ${item.name} (${item.stockQty} left)`,
+            message: built.notificationMessage,
+            type: 'low_stock',
+            relatedProductId: productId,
+            alertId,
+            isDemo: true,
+            isRead: false,
+            createdAt: serverTimestamp(),
+          },
+        });
+      }
+
+      return {
         type: 'set',
         ref: doc(db, 'products', productId),
         data: {
@@ -1553,7 +1704,7 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
           categoryName: item.catName,
           name: item.name,
           description: item.details,
-          imageUrl: item.img,
+          imageUrl,
           sellingPrice: item.price,
           mrp: item.mrp,
           discountPercent,
@@ -1576,31 +1727,38 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         },
-      });
-      productCount++;
-    }
+      };
+    });
 
-    await commitChunkedOps(ops);
+    await commitChunkedOps(productOps, 'demo_seed/products');
+
+    if (alertOps.length > 0) {
+      await commitChunkedOps(alertOps, 'demo_seed/refillAlerts');
+    }
+    if (notifOps.length > 0) {
+      await commitChunkedOps(notifOps, 'demo_seed/notifications');
+    }
 
     await logAdminAudit({
       action: 'SEED_DEMO_DATA',
       targetCollection: 'ecosystem',
-      targetId: 'demo_seed_v2',
-      details: `Seeded 4 demo shops, ${DEMO_CATEGORIES.length} categories, ${productCount} everyday grocery & cosmetic products, 2 merchants, 2 delivery partners, 3 coupons, and 2 service areas.`,
+      targetId: 'demo_seed_pune_v3',
+      details: `Seeded 4 Pune dark stores (Pashan, Sus Gaon, Sutarwadi, Baner Pashan Link Road), ${DEMO_CATEGORIES.length} categories, ${productOps.length} products with item-specific images, ${alertOps.length} low-stock (<10) refill alerts, 2 merchants, 2 delivery partners, 3 coupons, and 2 service areas.`,
     });
 
     return {
       counts: {
         shops: DEMO_SHOPS.length,
         categories: DEMO_CATEGORIES.length,
-        products: productCount,
+        products: productOps.length,
         merchants: 2,
         deliveryPartners: 2,
-        coupons: coupons.length,
+        coupons: DEMO_COUPONS.length,
+        refillAlerts: alertOps.length,
       },
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'demo_seed');
+    rethrowOrHandleFirestoreError(error, OperationType.WRITE, 'demo_seed');
   }
 }
 
@@ -1612,6 +1770,8 @@ export async function clearDemoEcosystem(): Promise<number> {
     'merchants',
     'deliveryPartners',
     'coupons',
+    'refillAlerts',
+    'notifications',
   ];
 
   try {
@@ -1622,16 +1782,18 @@ export async function clearDemoEcosystem(): Promise<number> {
         ops.push({ type: 'delete', ref: docSnap.ref });
       }
     }
-    await commitChunkedOps(ops);
+    if (ops.length > 0) {
+      await commitChunkedOps(ops, 'demo_seed/clear_delete');
+    }
 
     await logAdminAudit({
       action: 'CLEAR_DEMO_DATA',
       targetCollection: 'ecosystem',
-      targetId: 'demo_seed_v2',
+      targetId: 'demo_seed_pune_v3',
       details: `Cleared ${ops.length} demo records without modifying live business documents.`,
     });
     return ops.length;
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, 'demo_seed');
+    rethrowOrHandleFirestoreError(error, OperationType.DELETE, 'demo_seed/clear');
   }
 }

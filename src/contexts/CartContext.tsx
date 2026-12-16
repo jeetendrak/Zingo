@@ -3,6 +3,7 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
+import { DEFAULT_PUNE_LOCATION } from '../constants/locations';
 import type { CartItem, Product, Shop } from '../types';
 
 export interface SelectedLocation {
@@ -44,16 +45,10 @@ interface CartContextValue {
 }
 
 const GUEST_CART_KEY = 'zingo_guest_cart_v1';
-const LOCATION_KEY = 'zingo_selected_location_v1';
+const LOCATION_KEY = 'zingo_selected_location_v2';
 const RECENT_KEY = 'zingo_recent_products_v1';
 
-const DEFAULT_LOCATION: SelectedLocation = {
-  label: 'Indiranagar',
-  addressText: '100 Feet Road, HAL 2nd Stage, Indiranagar',
-  city: 'Bengaluru',
-  lat: 12.9784,
-  lng: 77.6408,
-};
+const DEFAULT_LOCATION: SelectedLocation = DEFAULT_PUNE_LOCATION;
 
 const EMPTY_CART: CartState = {
   shopId: '',

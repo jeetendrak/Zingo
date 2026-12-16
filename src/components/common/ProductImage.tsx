@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 
 interface ProductImageProps {
@@ -9,6 +9,10 @@ interface ProductImageProps {
 
 export const ProductImage: React.FC<ProductImageProps> = ({ src, alt, className = '' }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -25,6 +29,8 @@ export const ProductImage: React.FC<ProductImageProps> = ({ src, alt, className 
     );
   }
 
+  const isVectorProductArt = src.endsWith('.svg');
+
   return (
     <img
       src={src}
@@ -32,7 +38,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({ src, alt, className 
       loading="lazy"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className={`object-cover ${className}`}
+      className={`${isVectorProductArt ? 'object-contain bg-white' : 'object-cover'} ${className}`}
     />
   );
 };

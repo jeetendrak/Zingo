@@ -27,9 +27,9 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { createId } from '../../lib/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCart } from '../../contexts/CartContext';
+import { useNotifications } from '../../contexts/NotificationContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
@@ -37,7 +37,6 @@ import { LeafletMap, type MapMarker } from '../../components/common/LeafletMap';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
 import type {
   DeliveryAssignment,
-  NotificationItem,
   Order,
   OrderSecret,
   Product,
@@ -649,54 +648,51 @@ export const CustomerReviewsPage: React.FC = () => {
 };
 
 export const CustomerNotificationsPage: React.FC = () => {
-  const { user } = useAuth();
-  const [items, setItems] = useState<NotificationItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-    const q = query(
-      collection(db, 'notifications'),
-      where('userId', '==', user.uid),
-      limit(40)
-    );
-    return onSnapshot(q, (snap) => {
-      const sorted = snap.docs
-        .map((d) => d.data() as NotificationItem)
-        .sort((a, b) => {
-          const at = typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt ? (a.createdAt as { toMillis: () => number }).toMillis() : 0;
-          const bt = typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt ? (b.createdAt as { toMillis: () => number }).toMillis() : 0;
-          return bt - at;
-        });
-      setItems(sorted);
-      setLoading(false);
-    });
-  }, [user]);
+  const { notifications, unreadCount, loading, markAsRead, markAllAsRead } = useNotifications();
 
   if (loading) return <LoadingSkeleton rows={3} />;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <h1 className="font-display text-2xl font-bold text-[#172019]">Notifications</h1>
-      {items.length === 0 ? (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-bold text-[#172019]">Notifications</h1>
+        {unreadCount > 0 && (
+          <button
+            type="button"
+            onClick={markAllAsRead}
+            className="rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
+          >
+            Mark all as read ({unreadCount})
+          </button>
+        )}
+      </div>
+      {notifications.length === 0 ? (
         <EmptyState
           title="All caught up"
           description="Order status updates, rider assignments, and delivery alerts appear here in real time."
         />
       ) : (
         <div className="space-y-3">
-          {items.map((n) => (
+          {notifications.map((n) => (
             <div
               key={n.notificationId}
               className={`flex items-start justify-between gap-4 rounded-2xl border p-4 ${
-                n.isRead ? 'border-black/8 bg-white' : 'border-[#16A34A]/40 bg-[#16A34A]/5'
+                n.isRead
+                  ? 'border-black/8 bg-white'
+                  : n.type === 'low_stock'
+                  ? 'border-red-200 bg-red-50/40'
+                  : 'border-[#16A34A]/40 bg-[#16A34A]/5'
               }`}
             >
               <div className="flex items-start gap-3">
-                <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#16A34A]" />
+                <Bell
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    n.type === 'low_stock' ? 'text-red-600' : 'text-[#16A34A]'
+                  }`}
+                />
                 <div>
                   <h2 className="text-sm font-bold text-[#172019]">{n.title}</h2>
-                  <p className="mt-0.5 text-xs text-neutral-600">{n.message}</p>
+                  <p className="mt-0.5 whitespace-pre-line text-xs text-neutral-600">{n.message}</p>
                   <p className="mt-1 text-[11px] text-neutral-400">{formatDateTime(n.createdAt)}</p>
                 </div>
               </div>
@@ -712,9 +708,7 @@ export const CustomerNotificationsPage: React.FC = () => {
                 {!n.isRead && (
                   <button
                     type="button"
-                    onClick={() =>
-                      updateDoc(doc(db, 'notifications', n.notificationId), { isRead: true })
-                    }
+                    onClick={() => markAsRead(n.notificationId)}
                     className="rounded-lg border border-black/10 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-neutral-50"
                   >
                     Mark read

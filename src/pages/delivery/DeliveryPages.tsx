@@ -32,6 +32,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { LeafletMap, type MapMarker } from '../../components/common/LeafletMap';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
+import { DEFAULT_PUNE_LOCATION } from '../../constants/locations';
 import type { DeliveryAssignment, DeliveryPartnerProfile, Order, PlatformSettings } from '../../types';
 
 export const DeliveryOnboardingOrApproval: React.FC<{
@@ -68,8 +69,8 @@ export const DeliveryOnboardingOrApproval: React.FC<{
         licenseNumber: values.licenseNumber || '',
         approvalStatus: 'pending',
         isOnline: false,
-        currentLat: 12.9716,
-        currentLng: 77.5946,
+        currentLat: DEFAULT_PUNE_LOCATION.lat,
+        currentLng: DEFAULT_PUNE_LOCATION.lng,
         completedDeliveries: 0,
         totalEarnings: 0,
         createdAt: serverTimestamp(),
@@ -152,7 +153,7 @@ export const DeliveryOnboardingOrApproval: React.FC<{
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold">Vehicle Number</label>
-            <input {...form.register('vehicleNumber')} placeholder="KA-01-AB-1234" className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
+            <input {...form.register('vehicleNumber')} placeholder="MH-12-ZNG-1234" className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm" />
           </div>
         </div>
         <div>

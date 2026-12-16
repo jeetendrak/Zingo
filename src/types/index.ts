@@ -278,15 +278,48 @@ export interface DeliveryAssignment {
   updatedAt: unknown;
 }
 
+export type EmailStatus = 'queued' | 'sent' | 'manual_ready' | 'failed';
+
 export interface NotificationItem {
   notificationId: string;
   userId: string;
   title: string;
   message: string;
-  type: 'order' | 'delivery' | 'promo' | 'system';
+  type: 'order' | 'delivery' | 'promo' | 'system' | 'low_stock';
   relatedOrderId?: string;
+  relatedProductId?: string;
+  alertId?: string;
+  isDemo?: boolean;
   isRead: boolean;
   createdAt: unknown;
+}
+
+export interface RefillAlert {
+  alertId: string;
+  productId: string;
+  productName: string;
+  categoryId: string;
+  categoryName: string;
+  unit: string;
+  imageUrl?: string;
+  shopId: string;
+  shopName: string;
+  shopArea?: string;
+  merchantId: string;
+  merchantOwnerId: string;
+  recipientEmail: string;
+  currentStock: number;
+  threshold: number;
+  suggestedRefillQty: number;
+  sellingPrice: number;
+  mrp: number;
+  emailStatus: EmailStatus;
+  emailSubject: string;
+  emailBody: string;
+  isResolved: boolean;
+  isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
 }
 
 export interface Review {

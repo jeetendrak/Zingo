@@ -15,6 +15,7 @@ import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { BrandMark } from '../components/common/BrandMark';
+import { NotificationBellButton } from '../components/common/NotificationCenter';
 import type { DeliveryPartnerProfile, Order } from '../types';
 
 interface DeliveryLayoutProps {
@@ -166,6 +167,7 @@ export const DeliveryLayout: React.FC<DeliveryLayoutProps> = ({
                 {partner.isOnline ? 'Online' : 'Offline'}
               </button>
             )}
+            <NotificationBellButton />
             <Link
               to="/"
               className="rounded-xl border border-black/10 px-3 py-2 text-xs font-semibold text-[#172019]"

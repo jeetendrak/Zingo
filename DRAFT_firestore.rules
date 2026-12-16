@@ -27,13 +27,15 @@ service cloud.firestore {
     }
 
     function isDesignatedSuperAdminEmail() {
-      return isSignedIn() && request.auth.token.email == 'jeetendrakulkarni1@gmail.com';
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com';
     }
 
     function isAdmin() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        isDesignatedSuperAdminEmail()
+        isDesignatedSuperAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -306,15 +308,48 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['notificationId', 'userId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
-        data.keys().hasOnly(['notificationId', 'userId', 'title', 'message', 'type', 'relatedOrderId', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['notificationId', 'userId', 'title', 'message', 'type', 'relatedOrderId', 'relatedProductId', 'alertId', 'isDemo', 'isRead', 'createdAt']) &&
         isValidId(data.notificationId) &&
         isValidId(data.userId) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
-        data.type in ['order', 'delivery', 'promo', 'system'] &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+        data.type in ['order', 'delivery', 'promo', 'system', 'low_stock'] &&
         (!('relatedOrderId' in data) || (data.relatedOrderId is string && data.relatedOrderId.size() <= 128)) &&
+        (!('relatedProductId' in data) || (data.relatedProductId is string && data.relatedProductId.size() <= 128)) &&
+        (!('alertId' in data) || (data.alertId is string && data.alertId.size() <= 128)) &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
         data.isRead is bool &&
         data.createdAt is timestamp;
+    }
+
+    function isValidRefillAlert(data) {
+      return data.keys().hasAll(['alertId', 'productId', 'productName', 'categoryId', 'categoryName', 'unit', 'shopId', 'shopName', 'merchantId', 'merchantOwnerId', 'recipientEmail', 'currentStock', 'threshold', 'suggestedRefillQty', 'sellingPrice', 'mrp', 'emailStatus', 'emailSubject', 'emailBody', 'isResolved', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['alertId', 'productId', 'productName', 'categoryId', 'categoryName', 'unit', 'imageUrl', 'shopId', 'shopName', 'shopArea', 'merchantId', 'merchantOwnerId', 'recipientEmail', 'currentStock', 'threshold', 'suggestedRefillQty', 'sellingPrice', 'mrp', 'emailStatus', 'emailSubject', 'emailBody', 'isResolved', 'isDemo', 'createdAt', 'updatedAt']) &&
+        isValidId(data.alertId) &&
+        isValidId(data.productId) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
+        isValidId(data.categoryId) &&
+        data.categoryName is string && data.categoryName.size() <= 80 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        isValidId(data.shopId) &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+        (!('shopArea' in data) || (data.shopArea is string && data.shopArea.size() <= 100)) &&
+        isValidId(data.merchantId) &&
+        isValidId(data.merchantOwnerId) &&
+        data.recipientEmail is string && data.recipientEmail.size() <= 254 &&
+        data.currentStock is number && data.currentStock >= 0 &&
+        data.threshold is number && data.threshold > 0 && data.threshold <= 100 &&
+        data.suggestedRefillQty is number && data.suggestedRefillQty > 0 &&
+        data.sellingPrice is number && data.sellingPrice > 0 &&
+        data.mrp is number && data.mrp >= data.sellingPrice &&
+        data.emailStatus in ['queued', 'sent', 'manual_ready', 'failed'] &&
+        data.emailSubject is string && data.emailSubject.size() >= 1 && data.emailSubject.size() <= 200 &&
+        data.emailBody is string && data.emailBody.size() >= 1 && data.emailBody.size() <= 2000 &&
+        data.isResolved is bool &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidReview(data) {
@@ -433,7 +468,7 @@ service cloud.firestore {
         isValidMerchant(incoming()) &&
         incoming().merchantId == merchantId &&
         incoming().ownerId == request.auth.uid &&
-        incoming().approvalStatus == 'pending' &&
+        (isAdmin() || incoming().approvalStatus == 'pending') &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(merchantId) &&
@@ -462,10 +497,15 @@ service cloud.firestore {
         isValidDeliveryPartner(incoming()) &&
         incoming().partnerId == partnerId &&
         incoming().ownerId == request.auth.uid &&
-        incoming().approvalStatus == 'pending' &&
-        incoming().isOnline == false &&
-        incoming().completedDeliveries == 0 &&
-        incoming().totalEarnings == 0 &&
+        (
+          isAdmin() ||
+          (
+            incoming().approvalStatus == 'pending' &&
+            incoming().isOnline == false &&
+            incoming().completedDeliveries == 0 &&
+            incoming().totalEarnings == 0
+          )
+        ) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(partnerId) &&
@@ -813,8 +853,55 @@ service cloud.firestore {
       allow get: if isValidId(notificationId) && isSignedIn() && (isAdmin() || (resource != null && existing().userId == request.auth.uid));
       allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
       allow create: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming()) && incoming().notificationId == notificationId && incoming().createdAt == request.time;
-      allow update: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin()) && isValidNotification(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow update: if isValidId(notificationId) &&
+        isSignedIn() &&
+        (existing().userId == request.auth.uid || isAdmin()) &&
+        isValidNotification(incoming()) &&
+        incoming().notificationId == existing().notificationId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
       allow delete: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /refillAlerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && (isAdmin() || (resource != null && existing().merchantOwnerId == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.merchantOwnerId == request.auth.uid);
+      allow create: if isValidId(alertId) &&
+        isSignedIn() &&
+        isValidRefillAlert(incoming()) &&
+        incoming().alertId == alertId &&
+        incoming().currentStock < 10 &&
+        incoming().threshold == 10 &&
+        incoming().isResolved == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+            get(/databases/$(database)/documents/products/$(incoming().productId)).data.ownerId == incoming().merchantOwnerId &&
+            get(/databases/$(database)/documents/products/$(incoming().productId)).data.shopId == incoming().shopId &&
+            get(/databases/$(database)/documents/products/$(incoming().productId)).data.stockQuantity < 10
+          )
+        );
+      allow update: if isValidId(alertId) &&
+        isSignedIn() &&
+        isValidRefillAlert(incoming()) &&
+        incoming().alertId == existing().alertId &&
+        incoming().productId == existing().productId &&
+        incoming().shopId == existing().shopId &&
+        incoming().merchantOwnerId == existing().merchantOwnerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().merchantOwnerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isResolved', 'emailStatus', 'currentStock', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(alertId) && isSignedIn() && (isAdmin() || existing().merchantOwnerId == request.auth.uid);
     }
 
     match /reviews/{reviewId} {

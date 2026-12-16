@@ -9,10 +9,12 @@ import {
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { isLowStockQuantity, LOW_STOCK_THRESHOLD, resolveLowStockRefillAlerts, triggerLowStockRefillAlert } from '../../lib/alerts';
 import { createId, logAdminAudit } from '../../lib/firestore';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency } from '../../utils/geo';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { ProductImage } from '../../components/common/ProductImage';
 import { EmptyState } from '../../components/common/StateViews';
 import type {
   Category,
@@ -569,7 +571,7 @@ export const AdminProductsInventoryPage: React.FC<{
 
   const filtered = products.filter((p) => {
     const matches = !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesLow = !lowOnly || p.stockQuantity <= 10;
+    const matchesLow = !lowOnly || isLowStockQuantity(p.stockQuantity);
     return matches && matchesLow;
   });
 
@@ -579,7 +581,15 @@ export const AdminProductsInventoryPage: React.FC<{
       stockQuantity: next,
       updatedAt: serverTimestamp(),
     });
-    showToast('success', 'Stock adjusted', `${p.name}: ${next} left`);
+    if (isLowStockQuantity(next) && (p.stockQuantity >= LOW_STOCK_THRESHOLD || next === 0)) {
+      await triggerLowStockRefillAlert({ product: p, nextStock: next });
+      showToast('info', 'Refill alert sent', `${p.name} dropped to ${next} qty (< ${LOW_STOCK_THRESHOLD}). Notification & email queued.`);
+    } else {
+      if (!isLowStockQuantity(next) && isLowStockQuantity(p.stockQuantity)) {
+        await resolveLowStockRefillAlerts(p.productId, next);
+      }
+      showToast('success', 'Stock adjusted', `${p.name}: ${next} left`);
+    }
   };
 
   return (
@@ -596,7 +606,7 @@ export const AdminProductsInventoryPage: React.FC<{
               onChange={(e) => setLowOnly(e.target.checked)}
               className="h-4 w-4 accent-[#16A34A]"
             />
-            Low Stock (≤ 10)
+            Low Stock (&lt; 10)
           </label>
           <input
             type="search"
@@ -614,18 +624,21 @@ export const AdminProductsInventoryPage: React.FC<{
         <div className="divide-y divide-black/6 overflow-hidden rounded-2xl border border-black/8 bg-white">
           {filtered.map((p) => (
             <div key={p.productId} className="flex flex-wrap items-center justify-between gap-4 p-4 text-xs">
-              <div>
-                <p className="font-display text-sm font-bold text-[#172019]">{p.name}</p>
-                <p className="text-neutral-500">
-                  {p.unit} · {p.categoryName} · {formatCurrency(p.sellingPrice)}
-                </p>
+              <div className="flex items-center gap-3 min-w-0">
+                <ProductImage src={p.imageUrl} alt={p.name} className="h-12 w-12 shrink-0 rounded-xl" />
+                <div className="min-w-0">
+                  <p className="truncate font-display text-sm font-bold text-[#172019]">{p.name}</p>
+                  <p className="text-neutral-500">
+                    {p.unit} · {p.categoryName} · {formatCurrency(p.sellingPrice)}
+                  </p>
+                </div>
               </div>
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1 rounded-xl border border-black/10 bg-[#F8F9F5] p-1">
                   <button type="button" onClick={() => adjustStock(p, -1)} className="rounded p-1 hover:bg-white">
                     <Minus className="h-3.5 w-3.5" />
                   </button>
-                  <span className={`min-w-[46px] text-center font-mono font-bold ${p.stockQuantity <= 5 ? 'text-red-600' : ''}`}>
+                  <span className={`min-w-[46px] text-center font-mono font-bold ${isLowStockQuantity(p.stockQuantity) ? 'text-red-600' : ''}`}>
                     {p.stockQuantity} qty
                   </span>
                   <button type="button" onClick={() => adjustStock(p, 1)} className="rounded p-1 hover:bg-white">

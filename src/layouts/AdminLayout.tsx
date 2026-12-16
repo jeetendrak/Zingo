@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   BarChart3,
+  Bell,
   Bike,
   Boxes,
   ClipboardList,
@@ -21,7 +22,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useNotifications } from '../contexts/NotificationContext';
 import { BrandMark } from '../components/common/BrandMark';
+import { NotificationBellButton } from '../components/common/NotificationCenter';
 
 const NAV_GROUPS = [
   {
@@ -29,6 +32,7 @@ const NAV_GROUPS = [
     items: [
       { label: 'Overview', to: '/admin', icon: LayoutDashboard, exact: true },
       { label: 'Orders', to: '/admin/orders', icon: ClipboardList },
+      { label: 'Refill Alerts', to: '/admin/alerts', icon: Bell },
       { label: 'Analytics', to: '/admin/analytics', icon: BarChart3 },
     ],
   },
@@ -67,6 +71,7 @@ const NAV_GROUPS = [
 
 export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, logout } = useAuth();
+  const { openRefillAlerts } = useNotifications();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -83,19 +88,27 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
               const active = item.exact
                 ? location.pathname === item.to
                 : location.pathname.startsWith(item.to);
+              const badge = item.to === '/admin/alerts' ? openRefillAlerts.length : 0;
               return (
                 <Link
                   key={item.to}
                   to={item.to}
                   onClick={onNav}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                  className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-[#172019] text-white'
                       : 'text-neutral-700 hover:bg-neutral-100'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </span>
+                  {badge > 0 && (
+                    <span className="rounded-full bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                      {badge}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -150,6 +163,7 @@ export const AdminLayout: React.FC<{ children: React.ReactNode }> = ({ children 
           </div>
 
           <div className="flex items-center gap-2.5">
+            <NotificationBellButton />
             <Link
               to="/customer"
               className="rounded-xl border border-black/10 px-3 py-1.5 text-xs font-semibold text-[#172019] hover:bg-neutral-50"

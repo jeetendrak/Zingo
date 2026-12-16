@@ -90,7 +90,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, shop }) => {
             className={`shrink-0 font-mono font-semibold tabular-nums whitespace-nowrap ${
               outOfStock
                 ? 'text-red-600'
-                : product.stockQuantity <= 10
+                : product.stockQuantity < 10
                 ? 'text-amber-700'
                 : 'text-[#16A34A]'
             }`}

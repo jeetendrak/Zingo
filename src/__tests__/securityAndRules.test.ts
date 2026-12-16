@@ -17,7 +17,7 @@ describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
   });
 
   it('locks designated Super Admin bootstrap strictly to verified jeetendrakulkarni1@gmail.com', () => {
-    expect(rules).toContain("request.auth.token.email == 'jeetendrakulkarni1@gmail.com'");
+    expect(rules).toContain("request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com'");
     expect(rules).toContain('request.auth.token.email_verified == true');
     expect(rules).toMatch(/match \/admins\/\{userId\}[\s\S]*allow update, delete: if false;/);
   });
@@ -49,6 +49,14 @@ describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
 
   it('keeps auditLogs immutable (no update or delete)', () => {
     expect(rules).toMatch(/match \/auditLogs\/\{logId\}[\s\S]*allow update, delete: if false;/);
+  });
+
+  it('enforces < 10 stock threshold and owner/admin scoping on /refillAlerts', () => {
+    expect(rules).toContain('match /refillAlerts/{alertId}');
+    expect(rules).toContain('incoming().currentStock < 10');
+    expect(rules).toContain('incoming().threshold == 10');
+    expect(rules).toContain('resource.data.merchantOwnerId == request.auth.uid');
+    expect(rules).toContain("data.type in ['order', 'delivery', 'promo', 'system', 'low_stock']");
   });
 
   it('does not expose any private service account keys or secrets inside src/', () => {

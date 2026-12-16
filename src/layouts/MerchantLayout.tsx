@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
+  AlertTriangle,
   BarChart3,
   ClipboardList,
   LayoutDashboard,
@@ -14,8 +15,10 @@ import {
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { useNotifications } from '../contexts/NotificationContext';
 import { useToast } from '../contexts/ToastContext';
 import { BrandMark } from '../components/common/BrandMark';
+import { NotificationBellButton } from '../components/common/NotificationCenter';
 import type { Order, Shop } from '../types';
 
 interface MerchantLayoutProps {
@@ -36,6 +39,7 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
   orders,
 }) => {
   const { user, logout } = useAuth();
+  const { openRefillAlerts } = useNotifications();
   const { showToast } = useToast();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -47,6 +51,7 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
     { label: 'Dashboard', to: '/merchant', icon: LayoutDashboard, exact: true },
     { label: 'Orders', to: '/merchant/orders', icon: ClipboardList, badge: pendingCount },
     { label: 'Catalogue & Stock', to: '/merchant/products', icon: Package },
+    { label: 'Refill Alerts', to: '/merchant/alerts', icon: AlertTriangle, badge: openRefillAlerts.length },
     { label: 'Store & Hours', to: '/merchant/store', icon: Store },
     { label: 'Sales Analytics', to: '/merchant/analytics', icon: BarChart3 },
     { label: 'Settings', to: '/merchant/settings', icon: Settings },
@@ -207,6 +212,7 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
                 {activeShop.isOpen ? 'Open' : 'Closed'}
               </button>
             )}
+            <NotificationBellButton />
             <Link
               to="/"
               className="rounded-xl border border-black/10 px-3 py-1.5 text-xs font-semibold text-[#172019] hover:bg-neutral-50"

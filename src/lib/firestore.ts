@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { createAppNotification, isLowStockQuantity, triggerLowStockRefillAlert } from './alerts';
 import type {
   Address,
   CartItem,
@@ -215,12 +216,23 @@ export async function placeOrderTransaction(params: {
         throw new Error(`Minimum order value is ₹${settings.minOrderValue}.`);
       }
 
+      const merchantSnap = await tx.get(doc(db, 'merchants', shop.merchantId));
+      const merchantEmail = merchantSnap.exists()
+        ? ((merchantSnap.data() as { email?: string }).email || '')
+        : '';
+
+      const lowStockCrossings: Array<{ product: Product; nextStock: number }> = [];
+
       // Decrement inventory atomically
       for (const { ref, product, quantity } of productSnapshots) {
+        const nextStock = product.stockQuantity - quantity;
         tx.update(ref, {
-          stockQuantity: product.stockQuantity - quantity,
+          stockQuantity: nextStock,
           updatedAt: serverTimestamp(),
         });
+        if (isLowStockQuantity(nextStock) && (product.stockQuantity >= 10 || nextStock === 0)) {
+          lowStockCrossings.push({ product, nextStock });
+        }
       }
 
       const expiresAt = Timestamp.fromDate(new Date(Date.now() + 2 * 60 * 60 * 1000));
@@ -276,21 +288,52 @@ export async function placeOrderTransaction(params: {
         updatedAt: serverTimestamp(),
       });
 
-      return { orderId, otpCode, alreadyExisted: false, merchantOwnerId: shop.ownerId, shopName: shop.name, total: totals.total };
+      return {
+        orderId,
+        otpCode,
+        alreadyExisted: false,
+        merchantOwnerId: shop.ownerId,
+        merchantEmail,
+        shop,
+        shopName: shop.name,
+        total: totals.total,
+        lowStockCrossings,
+      };
     });
 
-    if (!result.alreadyExisted && result.merchantOwnerId) {
-      const notifId = createId('ntf');
-      await setDoc(doc(db, 'notifications', notifId), {
-        notificationId: notifId,
-        userId: result.merchantOwnerId,
-        title: `New Order #${orderId.slice(-6).toUpperCase()}`,
-        message: `${params.customerName} placed a COD order worth ₹${result.total} at ${result.shopName}.`,
+    if (!result.alreadyExisted) {
+      await createAppNotification({
+        userId: user.uid,
+        title: `Order Placed #${orderId.slice(-6).toUpperCase()}`,
+        message: `Your COD order (₹${result.total}) at ${result.shopName} has been placed. Share OTP ${result.otpCode} at delivery.`,
         type: 'order',
         relatedOrderId: orderId,
-        isRead: false,
-        createdAt: serverTimestamp(),
       });
+
+      if (result.merchantOwnerId) {
+        await createAppNotification({
+          userId: result.merchantOwnerId,
+          title: `New Order #${orderId.slice(-6).toUpperCase()}`,
+          message: `${params.customerName} placed a COD order worth ₹${result.total} at ${result.shopName}.`,
+          type: 'order',
+          relatedOrderId: orderId,
+        });
+      }
+
+      if (result.lowStockCrossings && result.lowStockCrossings.length > 0) {
+        for (const item of result.lowStockCrossings) {
+          try {
+            await triggerLowStockRefillAlert({
+              product: item.product,
+              nextStock: item.nextStock,
+              shop: result.shop,
+              recipientEmail: result.merchantEmail,
+            });
+          } catch {
+            // Do not fail customer checkout if alert dispatch fails
+          }
+        }
+      }
     }
 
     return { orderId: result.orderId, otpCode: result.otpCode };
@@ -342,8 +385,8 @@ export async function claimOrderAsPartner(
         status: 'accepted',
         earningAmount: settings.partnerBaseEarning,
         codAmountToCollect: order.total,
-        partnerLat: partner.currentLat ?? order.shopLat ?? 12.9716,
-        partnerLng: partner.currentLng ?? order.shopLng ?? 77.5946,
+        partnerLat: partner.currentLat ?? order.shopLat ?? 18.5362,
+        partnerLng: partner.currentLng ?? order.shopLng ?? 73.7927,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -444,17 +487,23 @@ export async function verifyOtpAndCompleteDelivery(
     });
     await batch.commit();
 
-    const notifId = createId('ntf');
-    await setDoc(doc(db, 'notifications', notifId), {
-      notificationId: notifId,
+    await createAppNotification({
       userId: order.customerId,
       title: 'Order Delivered',
       message: `Your order from ${order.shopName} has been delivered. Rate your experience!`,
       type: 'order',
       relatedOrderId: order.orderId,
-      isRead: false,
-      createdAt: serverTimestamp(),
     });
+
+    if (order.merchantOwnerId) {
+      await createAppNotification({
+        userId: order.merchantOwnerId,
+        title: `Delivered #${order.orderId.slice(-6).toUpperCase()}`,
+        message: `${assignment.deliveryPartnerName || 'Rider'} delivered ${order.customerName}'s order and collected ₹${order.total} COD.`,
+        type: 'delivery',
+        relatedOrderId: order.orderId,
+      });
+    }
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('Missing or insufficient permissions') || msg.includes('PERMISSION_DENIED')) {

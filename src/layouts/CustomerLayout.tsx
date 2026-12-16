@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell,
   ChevronDown,
   Grid,
   Home,
@@ -11,17 +10,16 @@ import {
   ShoppingCart,
   User,
 } from 'lucide-react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { formatCurrency } from '../utils/geo';
 import { BrandMark } from '../components/common/BrandMark';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { NotificationBellButton } from '../components/common/NotificationCenter';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 
 export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAdmin, authReady } = useAuth();
+  const { user, isAdmin } = useAuth();
   const {
     totalItems,
     itemSubtotal,
@@ -33,23 +31,6 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   const navigate = useNavigate();
   const location = useLocation();
   const [searchInput, setSearchInput] = useState('');
-  const [unreadCount, setUnreadCount] = useState(0);
-
-  useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
-      setUnreadCount(0);
-      return;
-    }
-    const q = query(collection(db, 'notifications'), where('userId', '==', user.uid));
-    return onSnapshot(
-      q,
-      (snap) => {
-        const unread = snap.docs.filter((d) => d.data().isRead === false).length;
-        setUnreadCount(unread);
-      },
-      () => setUnreadCount(0)
-    );
-  }, [authReady, user]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,18 +90,7 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               <PWAInstallButton />
             </div>
 
-            <Link
-              to="/customer/notifications"
-              aria-label="Notifications"
-              className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-black/8 bg-white text-[#172019] hover:bg-neutral-50"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#FFD600] px-1 font-mono text-[10px] font-bold text-[#172019]">
-                  {unreadCount}
-                </span>
-              )}
-            </Link>
+            <NotificationBellButton />
 
             {isAdmin && (
               <Link

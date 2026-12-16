@@ -17,6 +17,13 @@ import {
 } from 'lucide-react';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import {
+  isLowStockQuantity,
+  LOW_STOCK_THRESHOLD,
+  resolveLowStockRefillAlerts,
+  triggerLowStockRefillAlert,
+} from '../../lib/alerts';
+import { DEFAULT_PUNE_LOCATION } from '../../constants/locations';
 import { updateMerchantOrderStatus } from '../../lib/firestore';
 import {
   merchantRegisterSchema,
@@ -36,11 +43,18 @@ import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews'
 import type { Category, MerchantProfile, Order, Product, Shop } from '../../types';
 
 const PRESET_IMAGES = [
-  { label: 'Fresh Produce', url: '/src/assets/images/zingo_fresh_produce_1797390403624.jpg' },
-  { label: 'Dairy & Bakery', url: '/src/assets/images/zingo_dairy_bakery_1797390404561.jpg' },
-  { label: 'Snacks & Drinks', url: '/src/assets/images/zingo_snacks_drinks_1797390407019.jpg' },
-  { label: 'Dark Store Essentials', url: '/src/assets/images/zingo_dark_store_1797390403501.jpg' },
-  { label: 'Express Grocery Bag', url: '/src/assets/images/zingo_branded_hero_1797391935013.jpg' },
+  { label: 'Hybrid Red Tomatoes', url: '/products/hybrid-red-tomatoes.svg' },
+  { label: 'Red Onions (Nasik)', url: '/products/red-onions-nasik.svg' },
+  { label: 'Fresh Cooking Potatoes', url: '/products/fresh-cooking-potatoes.svg' },
+  { label: 'Full Cream Fresh Milk', url: '/products/full-cream-fresh-milk.svg' },
+  { label: 'Fresh Malai Paneer Block', url: '/products/fresh-malai-paneer-block.svg' },
+  { label: '100% Whole Wheat Brown Bread', url: '/products/100-whole-wheat-brown-bread.svg' },
+  { label: 'Chakki Fresh Whole Wheat Atta', url: '/products/chakki-fresh-whole-wheat-atta.svg' },
+  { label: 'Matte Gel Sunscreen SPF 50', url: '/products/matte-gel-sunscreen-spf-50-pa.svg' },
+  { label: 'Vitamin C Face Wash', url: '/products/vitamin-c-brightening-gel-face-wash.svg' },
+  { label: 'Kettle Sea Salt Chips', url: '/products/kettle-cooked-sea-salt-potato-chips.svg' },
+  { label: 'Tender Coconut Water', url: '/products/100-pure-tender-coconut-water.svg' },
+  { label: 'Liquid Laundry Detergent', url: '/products/front-top-load-liquid-laundry-detergent.svg' },
 ];
 
 export const MerchantOnboardingOrApproval: React.FC<{
@@ -60,9 +74,9 @@ export const MerchantOnboardingOrApproval: React.FC<{
       gstNumber: '',
       shopName: '',
       shopAddress: '',
-      shopArea: 'Indiranagar',
-      lat: 12.9716,
-      lng: 77.5946,
+      shopArea: DEFAULT_PUNE_LOCATION.label,
+      lat: DEFAULT_PUNE_LOCATION.lat,
+      lng: DEFAULT_PUNE_LOCATION.lng,
     },
   });
 
@@ -211,7 +225,7 @@ export const MerchantOnboardingOrApproval: React.FC<{
             <label className="mb-1 block text-xs font-semibold">Storefront Display Name</label>
             <input
               {...form.register('shopName')}
-              placeholder="e.g., ZINGO Fresh · HSR Sector 2"
+              placeholder="e.g., ZINGO Fresh · Pashan"
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
             />
           </div>
@@ -219,7 +233,7 @@ export const MerchantOnboardingOrApproval: React.FC<{
             <label className="mb-1 block text-xs font-semibold">Neighborhood / Area</label>
             <input
               {...form.register('shopArea')}
-              placeholder="e.g., Indiranagar"
+              placeholder="e.g., Pashan, Sus Gaon, Sutarwadi"
               className="w-full rounded-xl border border-black/12 px-3.5 py-2.5 text-sm"
             />
           </div>
@@ -288,7 +302,7 @@ export const MerchantDashboardPage: React.FC<{
   );
   const delivered = orders.filter((o) => o.orderStatus === 'delivered');
   const revenue = delivered.reduce((sum, o) => sum + o.itemSubtotal, 0);
-  const lowStock = products.filter((p) => p.stockQuantity <= 5);
+  const lowStock = products.filter((p) => isLowStockQuantity(p.stockQuantity));
 
   const handleAction = async (
     order: Order,
@@ -436,8 +450,8 @@ export const MerchantStoreProfilePage: React.FC<{ shop: Shop | null }> = ({ shop
       description: shop?.description || '',
       address: shop?.address || '',
       area: shop?.area || '',
-      lat: shop?.lat || 12.9716,
-      lng: shop?.lng || 77.5946,
+      lat: shop?.lat || DEFAULT_PUNE_LOCATION.lat,
+      lng: shop?.lng || DEFAULT_PUNE_LOCATION.lng,
       deliveryRadiusKm: shop?.deliveryRadiusKm || 5,
       openTime: shop?.openTime || '07:00',
       closeTime: shop?.closeTime || '23:00',
@@ -606,6 +620,12 @@ export const MerchantCataloguePage: React.FC<{
         stockQuantity: next,
         updatedAt: serverTimestamp(),
       });
+      if (isLowStockQuantity(next) && (prod.stockQuantity >= LOW_STOCK_THRESHOLD || next === 0)) {
+        await triggerLowStockRefillAlert({ product: prod, nextStock: next, shop });
+        showToast('info', 'Refill alert sent', `${prod.name} dropped to ${next} qty (< ${LOW_STOCK_THRESHOLD}). Refill email & alert created.`);
+      } else if (!isLowStockQuantity(next) && isLowStockQuantity(prod.stockQuantity)) {
+        await resolveLowStockRefillAlerts(prod.productId, next);
+      }
     } catch (err) {
       showToast('error', 'Stock update failed', err instanceof Error ? err.message : 'Try again.');
     }
@@ -707,7 +727,7 @@ export const MerchantCataloguePage: React.FC<{
                     </button>
                     <span
                       className={`min-w-[44px] text-center font-mono text-xs font-bold tabular-nums ${
-                        prod.stockQuantity <= 5 ? 'text-red-600' : 'text-[#172019]'
+                        isLowStockQuantity(prod.stockQuantity) ? 'text-red-600' : 'text-[#172019]'
                       }`}
                     >
                       {prod.stockQuantity} qty
@@ -852,13 +872,37 @@ export const MerchantProductFormPage: React.FC<{
         keywords.push(values.name.toLowerCase(), (cat?.name || '').toLowerCase());
       }
 
+      const savedProduct: Product = {
+        productId: id,
+        shopId: shop.shopId,
+        merchantId: shop.merchantId,
+        ownerId: user.uid,
+        categoryId: values.categoryId,
+        categoryName: cat?.name || existing?.categoryName || 'General',
+        name: values.name,
+        description: values.description || '',
+        imageUrl: values.imageUrl || PRESET_IMAGES[0].url,
+        sellingPrice: values.sellingPrice,
+        mrp: values.mrp,
+        discountPercent,
+        unit: values.unit,
+        stockQuantity: values.stockQuantity,
+        isAvailable: values.isAvailable,
+        dietaryType: values.dietaryType,
+        searchKeywords: keywords,
+        isPopular: values.isPopular,
+        isBestSeller: values.isBestSeller,
+        createdAt: existing?.createdAt || null,
+        updatedAt: null,
+      };
+
       if (existing) {
         await updateDoc(doc(db, 'products', id), {
           categoryId: values.categoryId,
-          categoryName: cat?.name || existing.categoryName || 'General',
+          categoryName: savedProduct.categoryName,
           name: values.name,
           description: values.description || '',
-          imageUrl: values.imageUrl || PRESET_IMAGES[0].url,
+          imageUrl: savedProduct.imageUrl,
           sellingPrice: values.sellingPrice,
           mrp: values.mrp,
           discountPercent,
@@ -871,31 +915,29 @@ export const MerchantProductFormPage: React.FC<{
           isBestSeller: values.isBestSeller,
           updatedAt: serverTimestamp(),
         });
+        if (isLowStockQuantity(values.stockQuantity)) {
+          await triggerLowStockRefillAlert({
+            product: savedProduct,
+            nextStock: values.stockQuantity,
+            shop,
+          });
+        } else if (isLowStockQuantity(existing.stockQuantity)) {
+          await resolveLowStockRefillAlerts(id, values.stockQuantity);
+        }
         showToast('success', 'Product updated');
       } else {
         await setDoc(doc(db, 'products', id), {
-          productId: id,
-          shopId: shop.shopId,
-          merchantId: shop.merchantId,
-          ownerId: user.uid,
-          categoryId: values.categoryId,
-          categoryName: cat?.name || 'General',
-          name: values.name,
-          description: values.description || '',
-          imageUrl: values.imageUrl || PRESET_IMAGES[0].url,
-          sellingPrice: values.sellingPrice,
-          mrp: values.mrp,
-          discountPercent,
-          unit: values.unit,
-          stockQuantity: values.stockQuantity,
-          isAvailable: values.isAvailable,
-          dietaryType: values.dietaryType,
-          searchKeywords: keywords,
-          isPopular: values.isPopular,
-          isBestSeller: values.isBestSeller,
+          ...savedProduct,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        if (isLowStockQuantity(values.stockQuantity)) {
+          await triggerLowStockRefillAlert({
+            product: savedProduct,
+            nextStock: values.stockQuantity,
+            shop,
+          });
+        }
         showToast('success', 'Product added to catalogue');
       }
       navigate('/merchant/products');

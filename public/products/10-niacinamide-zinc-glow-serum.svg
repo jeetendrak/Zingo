@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F5F3FF"/>
+      <stop offset="100%" stop-color="#EDE9FE"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <rect width="400" height="300" fill="url(#bg)"/>
+  <circle cx="200" cy="145" r="125" fill="url(#glow)"/>
+  <ellipse cx="200" cy="242" rx="105" ry="14" fill="#0f172a" fill-opacity="0.08"/>
+  <g filter="url(#sh)">
+    <g transform="translate(200,164)">
+      <rect x="-34" y="-22" width="68" height="86" rx="14" fill="#7C3AED"/>
+      <rect x="-26" y="4" width="52" height="46" rx="6" fill="#FFFFFF"/>
+      <text x="0" y="25" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-size="11" fill="#5B21B6">10% B3</text>
+      <text x="0" y="39" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="700" font-size="8.5" fill="#7C3AED">SERUM</text>
+      <rect x="-18" y="-44" width="36" height="22" rx="4" fill="#1E293B"/>
+      <path d="M-11,-44 L-11,-66 C-11,-78 11,-78 11,-66 L11,-44 Z" fill="#0F172A"/>
+    </g>
+  </g>
+</svg>

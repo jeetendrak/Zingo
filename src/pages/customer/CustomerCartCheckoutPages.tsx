@@ -39,6 +39,7 @@ import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap } from '../../components/common/LeafletMap';
 import { ProductImage } from '../../components/common/ProductImage';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
+import { DEFAULT_PUNE_LOCATION, PUNE_DEFAULT_PINCODE } from '../../constants/locations';
 import type { Address, Order, OrderSecret } from '../../types';
 
 export const CustomerCartPage: React.FC = () => {
@@ -334,10 +335,10 @@ export const CustomerAddressManagementPage: React.FC = () => {
       line1: '',
       line2: '',
       landmark: '',
-      city: 'Bengaluru',
-      pincode: '560038',
-      lat: 12.9784,
-      lng: 77.6408,
+      city: DEFAULT_PUNE_LOCATION.city,
+      pincode: PUNE_DEFAULT_PINCODE,
+      lat: DEFAULT_PUNE_LOCATION.lat,
+      lng: DEFAULT_PUNE_LOCATION.lng,
       isDefault: true,
     },
   });
@@ -585,7 +586,7 @@ export const CustomerCheckoutPage: React.FC = () => {
   // Quick manual address fallback if customer has no saved address yet
   const [manualLine1, setManualLine1] = useState(selectedLocation.addressText);
   const [manualPhone, setManualPhone] = useState(profile?.phone || '');
-  const [manualPincode, setManualPincode] = useState('560038');
+  const [manualPincode, setManualPincode] = useState(PUNE_DEFAULT_PINCODE);
 
   useEffect(() => {
     if (!user) return;
@@ -653,7 +654,7 @@ export const CustomerCheckoutPage: React.FC = () => {
           phone: manualPhone.trim() || '+91 90000 00000',
           line1: manualLine1.trim() || selectedLocation.addressText,
           city: selectedLocation.city,
-          pincode: manualPincode.trim() || '560038',
+          pincode: manualPincode.trim() || PUNE_DEFAULT_PINCODE,
           lat: selectedLocation.lat,
           lng: selectedLocation.lng,
         };
