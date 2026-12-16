@@ -48,6 +48,12 @@ export async function signOutUser(): Promise<void> {
   await firebaseSignOut(auth);
 }
 
+export const DESIGNATED_SUPER_ADMIN_EMAIL = 'jeetendrakulkarni1@gmail.com';
+
+export function isDesignatedSuperAdminEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === DESIGNATED_SUPER_ADMIN_EMAIL;
+}
+
 export async function ensureUserProfile(user: User): Promise<UserProfile | null> {
   if (!user.emailVerified) {
     return null;
@@ -65,29 +71,43 @@ export async function ensureUserProfile(user: User): Promise<UserProfile | null>
       isAdminDoc = false;
     }
 
-    if (snap.exists()) {
-      const data = snap.data() as UserProfile;
-      return data;
-    }
+    const designatedAdmin = isDesignatedSuperAdminEmail(user.email) && user.emailVerified;
 
-    // Only the designated verified super admin account can bootstrap admins/{uid} via Firestore rules
-    let initialRole: UserRole = 'customer';
-    if (!isAdminDoc && user.email === 'jeetendrakulkarni1@gmail.com' && user.emailVerified) {
+    if (designatedAdmin && !isAdminDoc) {
       try {
         await setDoc(adminRef, {
           uid: user.uid,
-          email: user.email,
+          email: user.email || DESIGNATED_SUPER_ADMIN_EMAIL,
           role: 'super_admin',
           createdAt: serverTimestamp(),
         });
-        initialRole = 'super_admin';
+        isAdminDoc = true;
       } catch {
         // Non-designated emails are strictly rejected by Firestore rules
-        initialRole = 'customer';
       }
-    } else if (isAdminDoc) {
-      initialRole = 'super_admin';
     }
+
+    if (snap.exists()) {
+      const data = snap.data() as UserProfile;
+      if ((designatedAdmin || isAdminDoc) && data.role !== 'super_admin') {
+        try {
+          await setDoc(
+            userRef,
+            {
+              role: 'super_admin',
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          return { ...data, role: 'super_admin' };
+        } catch {
+          return { ...data, role: 'super_admin' };
+        }
+      }
+      return data;
+    }
+
+    const initialRole: UserRole = designatedAdmin || isAdminDoc ? 'super_admin' : 'customer';
 
     const newProfile: Record<string, unknown> = {
       uid: user.uid,

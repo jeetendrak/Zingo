@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch, type DocumentReference } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, serverTimestamp, where, writeBatch, type DocumentReference } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { logAdminAudit } from '../lib/firestore';
 import type { DietaryType } from '../types';
@@ -1342,6 +1342,30 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
   if (!user) throw new Error('Admin sign-in required to seed demo data.');
 
   try {
+    // Clean up any pre-existing demo records & demo service areas first so every write is a clean create
+    const cleanupOps: BatchOp[] = [];
+    const demoCollections = ['products', 'shops', 'categories', 'merchants', 'deliveryPartners', 'coupons'];
+    for (const colName of demoCollections) {
+      const snap = await getDocs(query(collection(db, colName), where('isDemo', '==', true)));
+      for (const docSnap of snap.docs) {
+        cleanupOps.push({ type: 'delete', ref: docSnap.ref });
+      }
+    }
+    const areas = [
+      { areaId: 'area_bengaluru_east', name: 'Indiranagar & Koramangala Zone', city: 'Bengaluru', centerLat: 12.956, centerLng: 77.632, radiusKm: 8, isActive: true },
+      { areaId: 'area_bengaluru_central', name: 'MG Road & HSR Express Zone', city: 'Bengaluru', centerLat: 12.944, centerLng: 77.625, radiusKm: 10, isActive: true },
+    ];
+    for (const area of areas) {
+      const areaRef = doc(db, 'serviceAreas', area.areaId);
+      const existingArea = await getDoc(areaRef);
+      if (existingArea.exists()) {
+        cleanupOps.push({ type: 'delete', ref: areaRef });
+      }
+    }
+    if (cleanupOps.length > 0) {
+      await commitChunkedOps(cleanupOps);
+    }
+
     const ops: BatchOp[] = [];
 
     // 1. Platform Settings
@@ -1364,10 +1388,6 @@ export async function seedDemoEcosystem(): Promise<{ counts: Record<string, numb
     });
 
     // 2. Service Areas
-    const areas = [
-      { areaId: 'area_bengaluru_east', name: 'Indiranagar & Koramangala Zone', city: 'Bengaluru', centerLat: 12.956, centerLng: 77.632, radiusKm: 8, isActive: true },
-      { areaId: 'area_bengaluru_central', name: 'MG Road & HSR Express Zone', city: 'Bengaluru', centerLat: 12.944, centerLng: 77.625, radiusKm: 10, isActive: true },
-    ];
     for (const area of areas) {
       ops.push({
         type: 'set',

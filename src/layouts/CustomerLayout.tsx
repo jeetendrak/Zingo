@@ -21,7 +21,7 @@ import { ConfirmModal } from '../components/common/ConfirmModal';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 
 export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, authReady } = useAuth();
+  const { user, isAdmin, authReady } = useAuth();
   const {
     totalItems,
     itemSubtotal,
@@ -121,6 +121,15 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                 </span>
               )}
             </Link>
+
+            {isAdmin && (
+              <Link
+                to="/admin"
+                className="inline-flex h-10 items-center rounded-xl bg-[#FFD600] px-3 text-xs font-bold text-[#172019] hover:bg-[#f2cb00] whitespace-nowrap"
+              >
+                Admin
+              </Link>
+            )}
 
             <Link
               to="/customer/profile"

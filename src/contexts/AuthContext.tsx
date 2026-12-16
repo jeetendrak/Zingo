@@ -4,6 +4,7 @@ import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } fro
 import { auth, db } from '../lib/firebase';
 import {
   ensureUserProfile,
+  isDesignatedSuperAdminEmail,
   resendVerificationEmail,
   signInWithEmail,
   signInWithGoogle,
@@ -48,14 +49,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    const ensured = await ensureUserProfile(firebaseUser);
-    if (ensured) setProfile(ensured);
+    const designatedAdmin = isDesignatedSuperAdminEmail(firebaseUser.email) && firebaseUser.emailVerified;
+
+    let ensured: UserProfile | null = null;
+    try {
+      ensured = await ensureUserProfile(firebaseUser);
+      if (ensured) setProfile(ensured);
+    } catch {
+      // Proceed to admin & role checks even if profile write encountered a transient issue
+    }
 
     try {
       const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
-      setIsAdmin(adminSnap.exists() || ensured?.role === 'super_admin');
+      setIsAdmin(adminSnap.exists() || ensured?.role === 'super_admin' || designatedAdmin);
     } catch {
-      setIsAdmin(ensured?.role === 'super_admin');
+      setIsAdmin(ensured?.role === 'super_admin' || designatedAdmin);
     }
 
     try {
