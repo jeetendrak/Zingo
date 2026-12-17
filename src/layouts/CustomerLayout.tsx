@@ -19,7 +19,9 @@ import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { SeparateOrderModal } from '../components/customer/SeparateOrderModal';
 
 export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAdmin } = useAuth();
+  const { user, profile, merchantProfile, isAdmin } = useAuth();
+  const canAccessMerchantPortal =
+    Boolean(merchantProfile) || profile?.role === 'merchant' || isAdmin;
   const {
     merchantGroups,
     totalItems,
@@ -103,6 +105,15 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             )}
 
             <Link
+              to="/customer/orders"
+              aria-label="My Orders"
+              className="hidden sm:inline-flex h-10 items-center gap-1.5 rounded-xl border border-black/10 bg-white px-3 text-xs font-semibold text-[#172019] hover:bg-neutral-50 whitespace-nowrap"
+            >
+              <Package className="h-4 w-4 text-[#16A34A]" />
+              <span>Orders</span>
+            </Link>
+
+            <Link
               to="/customer/profile"
               aria-label="Customer Profile"
               className="hidden sm:flex h-10 items-center gap-2 rounded-xl border border-black/8 bg-white px-3 text-xs font-semibold text-[#172019] hover:bg-neutral-50 whitespace-nowrap"
@@ -140,9 +151,13 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
           <div className="flex items-center gap-5 font-medium text-neutral-600">
             <Link to="/customer/shops" className="hover:text-[#172019]">Nearby Stores</Link>
             <Link to="/customer/orders" className="hover:text-[#172019]">Orders</Link>
-            <Link to="/merchant" className="hover:text-[#172019]">Merchant Portal</Link>
+            {canAccessMerchantPortal && (
+              <Link to="/merchant" className="hover:text-[#172019]">Merchant Portal</Link>
+            )}
             <Link to="/delivery" className="hover:text-[#172019]">Delivery Partner</Link>
-            <Link to="/admin" className="hover:text-[#172019]">Admin</Link>
+            {isAdmin && (
+              <Link to="/admin" className="hover:text-[#172019]">Admin</Link>
+            )}
           </div>
         </div>
       </footer>

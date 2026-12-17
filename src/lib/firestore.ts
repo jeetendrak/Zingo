@@ -27,6 +27,8 @@ import type {
   OrderAddressSnapshot,
   OrderItemSnapshot,
   OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
   PlatformSettings,
   Product,
   SettlementStatus,
@@ -44,11 +46,35 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   minOrderValue: 49,
   monthlySubscriptionPrice: 500,
   trialDurationDays: 7,
-  onlinePaymentsEnabled: false,
+  onlinePaymentsEnabled: true,
+  globalCodEnabled: true,
+  globalUpiEnabled: true,
   autoSettlementsEnabled: false,
   announcementBanner: '10-minute delivery across active Pune zones · Use code SAVE20 on orders ₹99+',
   updatedAt: null,
 };
+
+export function resolveAllowedPaymentMethods(
+  settings: PlatformSettings,
+  shop?: Pick<Shop, 'allowedPaymentMethods'> | null
+): PaymentMethod[] {
+  const globalCod = settings.globalCodEnabled ?? true;
+  const globalUpi = settings.globalUpiEnabled ?? true;
+  const shopAllowed: PaymentMethod[] =
+    shop?.allowedPaymentMethods && shop.allowedPaymentMethods.length > 0
+      ? shop.allowedPaymentMethods
+      : ['COD', 'UPI'];
+  return shopAllowed.filter((m) => (m === 'COD' ? globalCod : globalUpi));
+}
+
+export function canCustomerCancelOrder(
+  order: Pick<Order, 'orderStatus' | 'paymentStatus'>
+): boolean {
+  return (
+    order.paymentStatus === 'pending' &&
+    (order.orderStatus === 'pending' || order.orderStatus === 'accepted')
+  );
+}
 
 export function createId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -163,6 +189,8 @@ export async function placeOrderTransaction(params: {
   couponCode?: string;
   customerName: string;
   customerPhone?: string;
+  paymentMethod?: PaymentMethod;
+  upiTransactionRef?: string;
   skipCartUpdate?: boolean;
 }): Promise<{ orderId: string; otpCode: string }> {
   const user = auth.currentUser;
@@ -222,6 +250,16 @@ export async function placeOrderTransaction(params: {
         throw new Error(`${shop.name} is not currently accepting new orders (subscription renewal pending).`);
       }
 
+      const selectedMethod: PaymentMethod = params.paymentMethod === 'UPI' ? 'UPI' : 'COD';
+      const allowedMethods = resolveAllowedPaymentMethods(settings, shop);
+      if (!allowedMethods.includes(selectedMethod)) {
+        throw new Error(`${selectedMethod} payment is currently disabled for ${shop.name}. Please choose another allowed payment method.`);
+      }
+      const cleanUpiRef = (params.upiTransactionRef || '').trim().slice(0, 128);
+      if (selectedMethod === 'UPI' && cleanUpiRef.length < 4) {
+        throw new Error('Please enter a valid UPI Transaction / UTR reference (min 4 characters).');
+      }
+
       const productSnapshots: Array<{ ref: ReturnType<typeof doc>; product: Product; quantity: number }> = [];
       for (const item of params.cartItems) {
         const prodRef = doc(db, 'products', item.productId);
@@ -275,7 +313,8 @@ export async function placeOrderTransaction(params: {
       }
 
       const expiresAt = Timestamp.fromDate(new Date(Date.now() + 2 * 60 * 60 * 1000));
-      const initialSettlementStatus: SettlementStatus = 'pending';
+      const initialPaymentStatus: PaymentStatus = selectedMethod === 'UPI' ? 'paid' : 'pending';
+      const initialSettlementStatus: SettlementStatus = selectedMethod === 'UPI' ? 'eligible' : 'pending';
       const orderPayload: Record<string, unknown> = {
         orderId,
         idempotencyKey: safeKey,
@@ -300,8 +339,9 @@ export async function placeOrderTransaction(params: {
         platformCommission: totals.platformCommission,
         refundAmount: 0,
         settlementStatus: initialSettlementStatus,
-        paymentMethod: 'COD',
-        paymentStatus: 'pending',
+        paymentMethod: selectedMethod,
+        paymentStatus: initialPaymentStatus,
+        ...(selectedMethod === 'UPI' ? { upiTransactionRef: cleanUpiRef } : {}),
         orderStatus: 'pending',
         deliveryAddressSnapshot: params.address,
         otpVerified: false,
@@ -337,8 +377,9 @@ export async function placeOrderTransaction(params: {
         shopId: shop.shopId,
         shopName: shop.name,
         deliveryMode,
-        paymentMethod: 'COD',
-        paymentStatus: 'pending',
+        paymentMethod: selectedMethod,
+        paymentStatus: initialPaymentStatus,
+        ...(selectedMethod === 'UPI' ? { upiTransactionRef: cleanUpiRef } : {}),
         grossAmount: totals.total,
         itemSubtotal: totals.itemSubtotal,
         discount: totals.discount,
@@ -349,7 +390,10 @@ export async function placeOrderTransaction(params: {
         merchantPayable: totals.merchantPayable,
         refundAmount: 0,
         settlementStatus: initialSettlementStatus,
-        notes: 'COD order placed; settlement eligible upon delivery confirmation.',
+        notes:
+          selectedMethod === 'UPI'
+            ? `UPI prepaid (${cleanUpiRef}); eligible for settlement upon delivery.`
+            : 'COD order placed; settlement eligible upon delivery confirmation.',
         ...(shop.isDemo ? { isDemo: true } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -372,6 +416,7 @@ export async function placeOrderTransaction(params: {
         shop,
         shopName: shop.name,
         total: totals.total,
+        selectedMethod,
         lowStockCrossings,
       };
     });
@@ -380,7 +425,7 @@ export async function placeOrderTransaction(params: {
       await createAppNotification({
         userId: user.uid,
         title: `Order Placed #${orderId.slice(-6).toUpperCase()}`,
-        message: `Your COD order (₹${result.total}) at ${result.shopName} has been placed. Share OTP ${result.otpCode} at delivery.`,
+        message: `Your ${result.selectedMethod} order (₹${result.total}) at ${result.shopName} has been placed.${result.selectedMethod === 'UPI' ? ' Payment completed.' : ''} Share OTP ${result.otpCode} at delivery.`,
         type: 'order',
         relatedOrderId: orderId,
       });
@@ -389,7 +434,7 @@ export async function placeOrderTransaction(params: {
         await createAppNotification({
           userId: result.merchantOwnerId,
           title: `New Order #${orderId.slice(-6).toUpperCase()}`,
-          message: `${params.customerName} placed a COD order worth ₹${result.total} at ${result.shopName}.`,
+          message: `${params.customerName} placed a ${result.selectedMethod} order worth ₹${result.total} at ${result.shopName}.`,
           type: 'order',
           relatedOrderId: orderId,
         });
@@ -465,7 +510,7 @@ export async function claimOrderAsPartner(
         deliveryPartnerName: partner.fullName,
         status: 'accepted',
         earningAmount: settings.partnerBaseEarning,
-        codAmountToCollect: order.total,
+        codAmountToCollect: order.paymentStatus === 'paid' ? 0 : order.total,
         partnerLat: partner.currentLat ?? order.shopLat ?? 18.5362,
         partnerLng: partner.currentLng ?? order.shopLng ?? 73.7927,
         ...(order.isDemo ? { isDemo: true } : {}),
@@ -548,6 +593,8 @@ export async function verifyOtpAndCompleteDelivery(
   }
 
   try {
+    const nextPaymentStatus: PaymentStatus =
+      order.paymentStatus === 'paid' ? 'paid' : 'collected';
     const batch = writeBatch(db);
     batch.update(doc(db, 'orderSecrets', order.orderId), {
       used: true,
@@ -555,7 +602,7 @@ export async function verifyOtpAndCompleteDelivery(
     });
     batch.update(doc(db, 'orders', order.orderId), {
       orderStatus: 'delivered',
-      paymentStatus: 'collected',
+      paymentStatus: nextPaymentStatus,
       otpVerified: true,
       updatedAt: serverTimestamp(),
     });
@@ -581,7 +628,10 @@ export async function verifyOtpAndCompleteDelivery(
       await createAppNotification({
         userId: order.merchantOwnerId,
         title: `Delivered #${order.orderId.slice(-6).toUpperCase()}`,
-        message: `${assignment.deliveryPartnerName || 'Rider'} delivered ${order.customerName}'s order and collected ₹${order.total} COD.`,
+        message:
+          order.paymentStatus === 'paid'
+            ? `${assignment.deliveryPartnerName || 'Rider'} delivered ${order.customerName}'s prepaid UPI order (₹${order.total}).`
+            : `${assignment.deliveryPartnerName || 'Rider'} delivered ${order.customerName}'s order and collected ₹${order.total} COD.`,
         type: 'delivery',
         relatedOrderId: order.orderId,
       });
@@ -658,6 +708,8 @@ export async function verifyOtpAndCompleteSelfDelivery(
     throw new Error('Please enter a valid 4-digit OTP.');
   }
   try {
+    const nextPaymentStatus: PaymentStatus =
+      order.paymentStatus === 'paid' ? 'paid' : 'collected';
     const batch = writeBatch(db);
     batch.update(doc(db, 'orderSecrets', order.orderId), {
       used: true,
@@ -665,7 +717,7 @@ export async function verifyOtpAndCompleteSelfDelivery(
     });
     batch.update(doc(db, 'orders', order.orderId), {
       orderStatus: 'delivered',
-      paymentStatus: 'collected',
+      paymentStatus: nextPaymentStatus,
       otpVerified: true,
       updatedAt: serverTimestamp(),
     });

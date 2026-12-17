@@ -36,8 +36,8 @@ export type OrderStatus =
   | 'rejected'
   | 'cancelled';
 
-export type PaymentMethod = 'COD';
-export type PaymentStatus = 'pending' | 'collected' | 'refunded';
+export type PaymentMethod = 'COD' | 'UPI';
+export type PaymentStatus = 'pending' | 'paid' | 'collected' | 'refunded';
 export type DietaryType = 'veg' | 'non_veg' | 'na';
 export type VehicleType = 'bicycle' | 'scooter' | 'motorcycle' | 'ev_van';
 
@@ -71,6 +71,7 @@ export interface MerchantProfile {
   subscriptionStatus?: SubscriptionStatus;
   currentPlan?: string;
   latestSubscriptionId?: string;
+  allowedPaymentMethods?: PaymentMethod[];
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -132,6 +133,7 @@ export interface Shop {
   approvalStatus: ApprovalStatus;
   trialEndAt?: unknown;
   subscriptionStatus?: SubscriptionStatus;
+  allowedPaymentMethods?: PaymentMethod[];
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -328,6 +330,7 @@ export interface Order {
   settlementId?: string;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  upiTransactionRef?: string;
   orderStatus: OrderStatus;
   deliveryAddressSnapshot: OrderAddressSnapshot;
   deliveryInstructions?: string;
@@ -474,6 +477,8 @@ export interface PlatformSettings {
   monthlySubscriptionPrice?: number;
   trialDurationDays?: number;
   onlinePaymentsEnabled?: boolean;
+  globalCodEnabled?: boolean;
+  globalUpiEnabled?: boolean;
   autoSettlementsEnabled?: boolean;
   upiConfig?: PlatformUpiConfig;
   announcementBanner?: string;
@@ -512,6 +517,7 @@ export interface FinancialLedgerEntry {
   deliveryMode: DeliveryMode;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  upiTransactionRef?: string;
   grossAmount: number;
   itemSubtotal: number;
   discount: number;

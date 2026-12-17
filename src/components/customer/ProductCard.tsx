@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Minus, Plus } from 'lucide-react';
+import { Minus, Plus, Store } from 'lucide-react';
 import { useCart } from '../../contexts/CartContext';
 import { formatCurrency } from '../../utils/geo';
 import { formatProductPack } from '../../utils/productUnits';
@@ -77,13 +77,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, shop, onFindA
           </p>
         )}
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#F8F9F5] px-2 py-1 text-[11px]">
           {shop ? (
             <Link
               to={`/customer/shops/${shop.shopId}`}
-              className="min-w-0 truncate text-neutral-500 hover:underline"
+              className="inline-flex min-w-0 items-center gap-1 font-semibold text-[#172019] hover:text-[#16A34A] hover:underline"
+              title={`Pickup from ${shop.name}${shop.area ? ` (${shop.area})` : ''}`}
             >
-              {shop.name}
+              <Store className="h-3 w-3 shrink-0 text-[#16A34A]" />
+              <span className="truncate">
+                {shop.name}
+                {shop.area ? ` · ${shop.area}` : ''}
+              </span>
             </Link>
           ) : (
             <span />
@@ -97,7 +102,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, shop, onFindA
                 : 'text-[#16A34A]'
             }`}
           >
-            {outOfStock ? '0 in hand' : `${product.stockQuantity} in hand`}
+            {outOfStock ? '0 left' : `${product.stockQuantity} left`}
           </span>
         </div>
       </div>

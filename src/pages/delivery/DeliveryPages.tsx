@@ -230,7 +230,10 @@ export const DeliveryDashboardPage: React.FC<{
               {activeOrder.shopName} → {activeOrder.deliveryAddressSnapshot.city}
             </h2>
             <p className="text-xs text-neutral-700 capitalize">
-              Status: {activeOrder.orderStatus.replace(/_/g, ' ')} · Collect COD {formatCurrency(activeOrder.total)}
+              Status: {activeOrder.orderStatus.replace(/_/g, ' ')} ·{' '}
+              {activeOrder.paymentStatus === 'paid'
+                ? 'Prepaid via UPI (₹0 COD)'
+                : `Collect COD ${formatCurrency(activeOrder.total)}`}
             </p>
           </div>
           <Link
@@ -292,7 +295,10 @@ export const DeliveryDashboardPage: React.FC<{
               >
                 <div>
                   <p className="font-mono text-xs font-bold text-[#16A34A]">
-                    Earn {formatCurrency(settings.partnerBaseEarning)} · COD {formatCurrency(order.total)}
+                    Earn {formatCurrency(settings.partnerBaseEarning)} ·{' '}
+                    {order.paymentStatus === 'paid'
+                      ? 'Prepaid UPI (₹0 COD)'
+                      : `COD ${formatCurrency(order.total)}`}
                   </p>
                   <h3 className="mt-1 font-display text-base font-bold text-[#172019]">
                     Pickup: {order.shopName}
@@ -378,7 +384,9 @@ export const DeliveryRequestsPage: React.FC<{
 
                 <div className="text-right">
                   <p className="font-mono text-sm font-bold text-[#172019]">
-                    Collect COD: {formatCurrency(order.total)}
+                    {order.paymentStatus === 'paid'
+                      ? 'Prepaid UPI (₹0 Cash)'
+                      : `Collect COD: ${formatCurrency(order.total)}`}
                   </p>
                   <p className="text-xs text-neutral-500">{order.items.length} item(s)</p>
                 </div>
@@ -501,7 +509,9 @@ export const DeliveryActivePage: React.FC<{
       showToast(
         'success',
         'Delivery Completed!',
-        `COD ${formatCurrency(activeOrder.total)} collected · Earned ${formatCurrency(activeAssignment.earningAmount)}`
+        activeOrder.paymentStatus === 'paid'
+          ? `Prepaid UPI verified · Earned ${formatCurrency(activeAssignment.earningAmount)}`
+          : `COD ${formatCurrency(activeOrder.total)} collected · Earned ${formatCurrency(activeAssignment.earningAmount)}`
       );
       navigate('/delivery/earnings');
     } catch (err) {
@@ -636,11 +646,15 @@ export const DeliveryActivePage: React.FC<{
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-[#16A34A]" />
               <h2 className="font-display text-lg font-bold text-[#172019]">
-                Collect COD & Verify 4-Digit Delivery OTP
+                {activeOrder.paymentStatus === 'paid'
+                  ? 'Prepaid Order · Verify 4-Digit Delivery OTP'
+                  : 'Collect COD & Verify 4-Digit Delivery OTP'}
               </h2>
             </div>
             <span className="font-mono text-lg font-extrabold text-[#16A34A]">
-              Collect {formatCurrency(activeOrder.total)}
+              {activeOrder.paymentStatus === 'paid'
+                ? 'UPI Paid (₹0 Due)'
+                : `Collect ${formatCurrency(activeOrder.total)}`}
             </span>
           </div>
 

@@ -4,11 +4,13 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   MapPin,
   Minus,
   Plus,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Store,
   Tag,
   Trash2,
@@ -31,6 +33,7 @@ import {
   createId,
   fetchUserAddresses,
   placeOrderTransaction,
+  resolveAllowedPaymentMethods,
 } from '../../lib/firestore';
 import { addressSchema, type AddressFormValues } from '../../schemas';
 import { useAuth } from '../../contexts/AuthContext';
@@ -39,14 +42,16 @@ import { useToast } from '../../contexts/ToastContext';
 import { useCustomerCatalog } from '../../hooks/useCustomerCatalog';
 import { formatCurrency } from '../../utils/geo';
 import { isShopServiceableForLocation } from '../../utils/locationFilter';
+import { reverseGeocodeCoords } from '../../utils/locationSearch';
 import { buildShopOrderIdempotencyKey } from '../../utils/multiMerchant';
 import { formatProductPack } from '../../utils/productUnits';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap } from '../../components/common/LeafletMap';
+import { LocationSearchBox } from '../../components/common/LocationSearchBox';
 import { ProductImage } from '../../components/common/ProductImage';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
 import { DEFAULT_PUNE_LOCATION, PUNE_DEFAULT_PINCODE } from '../../constants/locations';
-import type { Address, Order, OrderSecret } from '../../types';
+import type { Address, Order, OrderSecret, PaymentMethod } from '../../types';
 
 export const CustomerCartPage: React.FC = () => {
   const {
@@ -710,17 +715,43 @@ export const CustomerAddressManagementPage: React.FC = () => {
 
       {showForm && (
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 rounded-2xl border border-black/8 bg-white p-6">
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-[#172019]">
+              Type PIN Code or Area / Street to Pin Map Automatically
+            </label>
+            <LocationSearchBox
+              onSelect={(loc) => {
+                setValue('lat', loc.lat);
+                setValue('lng', loc.lng);
+                setValue('city', loc.city);
+                if (loc.pincode) setValue('pincode', loc.pincode);
+                if (loc.street) setValue('line1', loc.street);
+                showToast('success', 'Map pinned', `${loc.area}${loc.pincode ? ` (${loc.pincode})` : ''}`);
+              }}
+            />
+          </div>
+
           <LeafletMap
             center={[watchedLat, watchedLng]}
             zoom={14}
             markers={[{ id: 'pin', lat: watchedLat, lng: watchedLng, label: 'Drop Location', color: 'green' }]}
-            onPickLocation={(lat, lng) => {
+            onPickLocation={async (lat, lng) => {
               setValue('lat', lat);
               setValue('lng', lng);
+              try {
+                const resolved = await reverseGeocodeCoords(lat, lng);
+                setValue('city', resolved.city);
+                if (resolved.pincode) setValue('pincode', resolved.pincode);
+                if (resolved.street) setValue('line1', resolved.street);
+              } catch {
+                // Keep manual fields
+              }
             }}
             heightClass="h-56"
           />
-          <p className="text-xs text-neutral-500">Tap anywhere on the map to set exact delivery coordinates.</p>
+          <p className="text-xs text-neutral-500">
+            Search your PIN/street above or tap anywhere on the map to auto-fill city, PIN, and drop pin.
+          </p>
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
@@ -866,6 +897,8 @@ export const CustomerCheckoutPage: React.FC = () => {
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>('');
   const [instructions, setInstructions] = useState('');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethod>('COD');
+  const [upiTransactionRef, setUpiTransactionRef] = useState('');
   const [placing, setPlacing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [baseIdempotencyKey] = useState(() => createId('idem'));
@@ -951,6 +984,29 @@ export const CustomerCheckoutPage: React.FC = () => {
     [orderDrafts]
   );
 
+  const allowedPaymentMethods = useMemo(() => {
+    if (orderDrafts.length === 0) return resolveAllowedPaymentMethods(settings, null);
+    const perShopLists = orderDrafts.map((d) => resolveAllowedPaymentMethods(settings, d.shop));
+    return (['COD', 'UPI'] as PaymentMethod[]).filter((m) =>
+      perShopLists.every((list) => list.includes(m))
+    );
+  }, [orderDrafts, settings]);
+
+  useEffect(() => {
+    if (allowedPaymentMethods.length > 0 && !allowedPaymentMethods.includes(selectedPaymentMethod)) {
+      setSelectedPaymentMethod(allowedPaymentMethods[0]);
+    }
+  }, [allowedPaymentMethods, selectedPaymentMethod]);
+
+  const merchantUpiId =
+    settings.upiConfig?.customerOrderUpi?.upiId ||
+    settings.upiConfig?.subscriptionUpi?.upiId ||
+    'zingo.payments@upi';
+  const payeeName =
+    settings.upiConfig?.customerOrderUpi?.displayName ||
+    settings.upiConfig?.subscriptionUpi?.displayName ||
+    'ZINGO Instant Grocery';
+
   if (merchantGroups.length === 0 && placedOrders.length === 0) {
     return (
       <EmptyState
@@ -1007,6 +1063,20 @@ export const CustomerCheckoutPage: React.FC = () => {
       return;
     }
 
+    if (allowedPaymentMethods.length === 0) {
+      setErrorMsg(
+        orderDrafts.length > 1
+          ? 'The stores in your cart have incompatible payment rules. Please check out one store at a time.'
+          : 'No payment methods are currently enabled by the administrator for this store.'
+      );
+      return;
+    }
+
+    if (selectedPaymentMethod === 'UPI' && upiTransactionRef.trim().length < 4) {
+      setErrorMsg('Please enter your UPI Transaction / UTR Reference ID (min 4 characters).');
+      return;
+    }
+
     setPlacing(true);
     const newlyPlaced: Array<{
       shopId: string;
@@ -1030,6 +1100,8 @@ export const CustomerCheckoutPage: React.FC = () => {
             couponCode: draft.activeCoupon?.code,
             customerName: snapshot.recipientName,
             customerPhone: snapshot.phone,
+            paymentMethod: selectedPaymentMethod,
+            upiTransactionRef: selectedPaymentMethod === 'UPI' ? upiTransactionRef.trim() : undefined,
             skipCartUpdate: true,
           });
           newlyPlaced.push({
@@ -1216,26 +1288,129 @@ export const CustomerCheckoutPage: React.FC = () => {
             />
           </section>
 
-          <section className="rounded-2xl border border-black/8 bg-white p-5">
-            <h2 className="font-display text-base font-bold text-[#172019]">Payment & Fulfilment Method</h2>
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-[#16A34A] bg-[#16A34A]/5 p-4">
-              <div>
-                <p className="text-sm font-bold text-[#172019]">
-                  Cash on Delivery (COD) ·{' '}
-                  {orderDrafts.length === 1
-                    ? orderDrafts[0].shop?.deliveryMode === 'store_self_delivery'
-                      ? 'Delivered by Store Staff'
-                      : 'Delivered by ZINGO Partner'
-                    : `${orderDrafts.length} Separate Deliveries`}
-                </p>
-                <p className="text-xs text-neutral-600">
-                  {orderDrafts.length === 1
-                    ? `Pay ${formatCurrency(combinedTotal)} via cash or UPI upon 4-digit OTP verification.`
-                    : `Combined expected COD: ${formatCurrency(combinedTotal)}. Pay each delivery independently upon its 4-digit OTP verification.`}
-                </p>
+          <section className="rounded-2xl border border-black/8 bg-white p-5 space-y-3">
+            <h2 className="font-display text-base font-bold text-[#172019]">Payment Method</h2>
+
+            {allowedPaymentMethods.length === 0 ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700">
+                {orderDrafts.length > 1
+                  ? 'Selected stores do not share a common Admin-approved payment method (COD/UPI). Please remove one store and place orders separately.'
+                  : 'Payments are currently disabled for this store by the administrator.'}
               </div>
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
-            </div>
+            ) : (
+              <div className="space-y-2.5">
+                {allowedPaymentMethods.includes('COD') && (
+                  <label
+                    className={`flex cursor-pointer items-center justify-between rounded-xl border p-4 transition-colors ${
+                      selectedPaymentMethod === 'COD'
+                        ? 'border-[#16A34A] bg-[#16A34A]/5'
+                        : 'border-black/10 hover:bg-neutral-50'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        checked={selectedPaymentMethod === 'COD'}
+                        onChange={() => setSelectedPaymentMethod('COD')}
+                        className="mt-1 accent-[#16A34A]"
+                      />
+                      <div>
+                        <p className="text-sm font-bold text-[#172019]">
+                          Cash on Delivery (COD)
+                        </p>
+                        <p className="text-xs text-neutral-600">
+                          {orderDrafts.length === 1
+                            ? `Pay ${formatCurrency(combinedTotal)} upon 4-digit OTP handover.`
+                            : `Combined COD: ${formatCurrency(combinedTotal)} across ${orderDrafts.length} deliveries.`}
+                        </p>
+                      </div>
+                    </div>
+                    {selectedPaymentMethod === 'COD' && (
+                      <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
+                    )}
+                  </label>
+                )}
+
+                {allowedPaymentMethods.includes('UPI') && (
+                  <div
+                    className={`rounded-xl border p-4 transition-colors ${
+                      selectedPaymentMethod === 'UPI'
+                        ? 'border-[#16A34A] bg-[#16A34A]/5'
+                        : 'border-black/10 hover:bg-neutral-50'
+                    }`}
+                  >
+                    <label className="flex cursor-pointer items-center justify-between">
+                      <div className="flex items-start gap-3">
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          checked={selectedPaymentMethod === 'UPI'}
+                          onChange={() => setSelectedPaymentMethod('UPI')}
+                          className="mt-1 accent-[#16A34A]"
+                        />
+                        <div>
+                          <p className="inline-flex items-center gap-1.5 text-sm font-bold text-[#172019]">
+                            <Smartphone className="h-4 w-4 text-[#16A34A]" />
+                            Pay Now via UPI
+                          </p>
+                          <p className="text-xs text-neutral-600">
+                            Instant payment of {formatCurrency(combinedTotal)} · ₹0 due at doorstep.
+                          </p>
+                        </div>
+                      </div>
+                      {selectedPaymentMethod === 'UPI' && (
+                        <CheckCircle2 className="h-5 w-5 shrink-0 text-[#16A34A]" />
+                      )}
+                    </label>
+
+                    {selectedPaymentMethod === 'UPI' && (
+                      <div className="mt-4 space-y-3 border-t border-black/8 pt-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 border border-black/8">
+                          <div>
+                            <p className="text-[11px] font-semibold text-neutral-500">
+                              Pay {formatCurrency(combinedTotal)} to {payeeName}
+                            </p>
+                            <p className="font-mono text-sm font-bold text-[#172019]">
+                              {merchantUpiId}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(merchantUpiId);
+                              showToast('info', 'UPI ID copied', merchantUpiId);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-neutral-50"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy UPI
+                          </button>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block font-bold text-[#172019]">
+                            UPI Transaction / UTR Reference ID
+                          </label>
+                          <input
+                            type="text"
+                            required={selectedPaymentMethod === 'UPI'}
+                            value={upiTransactionRef}
+                            onChange={(e) => setUpiTransactionRef(e.target.value)}
+                            placeholder="e.g. 431298765432"
+                            className="w-full rounded-xl border border-black/15 bg-white px-3.5 py-2 font-mono text-sm focus:border-[#16A34A] focus:outline-none"
+                          />
+                        </div>
+
+                        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-semibold text-amber-900">
+                          Note: Once payment is completed via UPI, orders cannot be cancelled.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
         </div>
 
@@ -1319,14 +1494,18 @@ export const CustomerCheckoutPage: React.FC = () => {
 
             <div className="flex justify-between border-t border-black/8 pt-3 text-base font-bold text-[#172019]">
               <span>
-                {orderDrafts.length > 1 ? 'Combined Payable on Delivery' : 'Payable on Delivery'}
+                {selectedPaymentMethod === 'UPI'
+                  ? 'Total Paid via UPI'
+                  : orderDrafts.length > 1
+                  ? 'Combined Payable on Delivery'
+                  : 'Payable on Delivery'}
               </span>
               <span className="font-mono tabular-nums">{formatCurrency(combinedTotal)}</span>
             </div>
 
             <button
               type="button"
-              disabled={placing || !allServiceable}
+              disabled={placing || !allServiceable || allowedPaymentMethods.length === 0}
               onClick={handlePlaceOrder}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#FFD600] px-5 py-3 text-sm font-extrabold text-[#172019] shadow-xs hover:bg-[#f2cb00] disabled:opacity-50"
             >
@@ -1334,7 +1513,7 @@ export const CustomerCheckoutPage: React.FC = () => {
               {placing
                 ? 'Confirming Orders...'
                 : orderDrafts.length === 1
-                ? `Place Order · ${formatCurrency(combinedTotal)}`
+                ? `${selectedPaymentMethod === 'UPI' ? 'Confirm Paid Order' : 'Place Order'} · ${formatCurrency(combinedTotal)}`
                 : `Place ${orderDrafts.length} Orders · ${formatCurrency(combinedTotal)}`}
             </button>
 
@@ -1441,7 +1620,11 @@ export const CustomerOrderConfirmationPage: React.FC = () => {
 
         <div className="mt-6 rounded-2xl bg-[#F8F9F5] p-4 text-left text-xs text-neutral-700">
           <div className="flex justify-between">
-            <span>Payable (Cash on Delivery)</span>
+            <span>
+              {order.paymentMethod === 'UPI'
+                ? `Paid via UPI${order.upiTransactionRef ? ` (${order.upiTransactionRef})` : ''}`
+                : 'Payable (Cash on Delivery)'}
+            </span>
             <strong className="font-mono text-sm text-[#172019]">{formatCurrency(order.total)}</strong>
           </div>
           <div className="mt-1.5 flex justify-between">
@@ -1471,6 +1654,7 @@ export const CustomerOrderConfirmationPage: React.FC = () => {
   }
 
   const combinedTotal = Math.round(entries.reduce((sum, e) => sum + e.order.total, 0) * 100) / 100;
+  const allPrepaid = entries.every((e) => e.order.paymentStatus === 'paid');
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
@@ -1482,7 +1666,8 @@ export const CustomerOrderConfirmationPage: React.FC = () => {
           {entries.length} Separate Orders Confirmed!
         </h1>
         <p className="mt-1 text-sm text-neutral-600">
-          Each shop is preparing your items independently. Combined COD payable:{' '}
+          Each shop is preparing your items independently.{' '}
+          {allPrepaid ? 'Combined UPI paid:' : 'Combined COD payable:'}{' '}
           <strong className="font-mono text-[#172019]">{formatCurrency(combinedTotal)}</strong>
         </p>
       </div>
@@ -1502,7 +1687,8 @@ export const CustomerOrderConfirmationPage: React.FC = () => {
                   {formatCurrency(order.total)}
                 </p>
                 <p className="text-[11px] text-neutral-500">
-                  {order.items.length} item(s) · COD
+                  {order.items.length} item(s) ·{' '}
+                  {order.paymentMethod === 'UPI' ? 'UPI Paid' : 'COD'}
                 </p>
               </div>
             </div>

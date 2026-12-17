@@ -233,6 +233,8 @@ const MerchantPortalRoutes: React.FC<{ basePath?: '/merchant' | '/store' }> = ({
               shop={activeShop}
               products={products}
               orders={orders}
+              subscriptions={subscriptions}
+              platformSettings={platformSettings}
               isSubscriptionExpired={isSubscriptionExpired}
               trialDaysRemaining={trialDaysRemaining}
               loading={loading}
@@ -438,7 +440,10 @@ const AdminPortalRoutes: React.FC = () => {
           }
         />
         <Route path="partners" element={<AdminPartnersPage partners={partners} />} />
-        <Route path="shops" element={<AdminShopsPage shops={shops} />} />
+        <Route
+          path="shops"
+          element={<AdminShopsPage shops={shops} serviceAreas={serviceAreas} />}
+        />
         <Route
           path="categories"
           element={<AdminCategoriesPage categories={categories} merchants={merchants} />}

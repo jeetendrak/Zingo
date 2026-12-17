@@ -27,6 +27,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { canCustomerCancelOrder } from '../../lib/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCart } from '../../contexts/CartContext';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -65,6 +66,7 @@ export const CustomerOrderHistoryPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
+  const [historyTab, setHistoryTab] = useState<'all' | 'active' | 'past'>('all');
 
   useEffect(() => {
     if (!user) return;
@@ -123,14 +125,50 @@ export const CustomerOrderHistoryPage: React.FC = () => {
 
   if (loading) return <LoadingSkeleton rows={4} />;
 
+  const activeOrders = orders.filter((o) => !['delivered', 'rejected', 'cancelled'].includes(o.orderStatus));
+  const pastOrders = orders.filter((o) => ['delivered', 'rejected', 'cancelled'].includes(o.orderStatus));
+  const visibleOrders =
+    historyTab === 'active' ? activeOrders : historyTab === 'past' ? pastOrders : orders;
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <h1 className="font-display text-2xl font-bold text-[#172019]">Your Orders</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-2xl font-bold text-[#172019]">Your Orders</h1>
+        {orders.length > 0 && (
+          <div className="flex gap-1 rounded-xl border border-black/10 bg-white p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setHistoryTab('all')}
+              className={`rounded-lg px-3 py-1.5 ${historyTab === 'all' ? 'bg-[#172019] text-white' : 'text-neutral-600'}`}
+            >
+              All ({orders.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryTab('active')}
+              className={`rounded-lg px-3 py-1.5 ${historyTab === 'active' ? 'bg-[#16A34A] text-white' : 'text-neutral-600'}`}
+            >
+              Active ({activeOrders.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryTab('past')}
+              className={`rounded-lg px-3 py-1.5 ${historyTab === 'past' ? 'bg-[#172019] text-white' : 'text-neutral-600'}`}
+            >
+              Past ({pastOrders.length})
+            </button>
+          </div>
+        )}
+      </div>
 
-      {orders.length === 0 ? (
+      {visibleOrders.length === 0 ? (
         <EmptyState
-          title="No orders placed yet"
-          description="Your active deliveries and past receipts will appear here."
+          title={orders.length === 0 ? 'No orders placed yet' : `No ${historyTab} orders`}
+          description={
+            orders.length === 0
+              ? 'Your active deliveries and past receipts will appear here.'
+              : 'Switch tab above to see your other orders.'
+          }
           action={
             <Link to="/customer" className="rounded-xl bg-[#FFD600] px-5 py-2.5 text-sm font-bold text-[#172019]">
               Start Shopping
@@ -139,13 +177,14 @@ export const CustomerOrderHistoryPage: React.FC = () => {
         />
       ) : (
         <div className="space-y-3.5">
-          {orders.map((order) => {
+          {visibleOrders.map((order) => {
             const isTerminal = ['delivered', 'rejected', 'cancelled'].includes(order.orderStatus);
+            const isPaid = order.paymentStatus === 'paid' || order.paymentStatus === 'collected';
             return (
               <div key={order.orderId} className="rounded-2xl border border-black/8 bg-white p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/6 pb-3">
                   <div>
-                    <div className="flex items-center gap-2 text-xs text-neutral-500">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
                       <span className="font-mono font-bold text-[#172019]">
                         #{order.orderId.slice(-6).toUpperCase()}
                       </span>
@@ -175,6 +214,7 @@ export const CustomerOrderHistoryPage: React.FC = () => {
                     </p>
                     <p className="text-[11px] text-neutral-500">
                       {order.items.length} item(s) · {order.paymentMethod}
+                      {isPaid ? ' (Paid)' : ''}
                     </p>
                   </div>
                 </div>
@@ -299,7 +339,7 @@ export const CustomerActiveTrackingPage: React.FC = () => {
           <ArrowLeft className="h-3.5 w-3.5" />
           All Orders
         </Link>
-        {['pending', 'accepted'].includes(order.orderStatus) && (
+        {canCustomerCancelOrder(order) ? (
           <button
             type="button"
             onClick={() => setCancelOpen(true)}
@@ -307,7 +347,12 @@ export const CustomerActiveTrackingPage: React.FC = () => {
           >
             Cancel Order
           </button>
-        )}
+        ) : (order.paymentStatus === 'paid' || order.paymentStatus === 'collected') &&
+          !['delivered', 'rejected', 'cancelled'].includes(order.orderStatus) ? (
+          <span className="rounded-xl bg-[#16A34A]/10 px-3 py-1.5 text-xs font-bold text-[#16A34A]">
+            Payment Completed · Cancellation Locked
+          </span>
+        ) : null}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -356,7 +401,9 @@ export const CustomerActiveTrackingPage: React.FC = () => {
                   </p>
                 </div>
                 <span className="font-mono font-bold text-[#16A34A]">
-                  COD {formatCurrency(order.total)}
+                  {order.paymentStatus === 'paid'
+                    ? 'Paid via UPI'
+                    : `COD ${formatCurrency(order.total)}`}
                 </span>
               </div>
             )}
@@ -732,7 +779,9 @@ export const CustomerNotificationsPage: React.FC = () => {
 };
 
 export const CustomerProfilePage: React.FC = () => {
-  const { user, profile, isAdmin, logout } = useAuth();
+  const { user, profile, merchantProfile, isAdmin, logout } = useAuth();
+  const canAccessMerchantPortal =
+    Boolean(merchantProfile) || profile?.role === 'merchant' || isAdmin;
   const { showToast } = useToast();
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [phone, setPhone] = useState(profile?.phone || '');
@@ -846,16 +895,18 @@ export const CustomerProfilePage: React.FC = () => {
             <p className="text-neutral-500">Past order ratings</p>
           </div>
         </Link>
-        <Link
-          to="/store"
-          className="flex items-center gap-3 rounded-2xl border border-black/8 bg-white p-4 hover:border-[#16A34A]"
-        >
-          <Store className="h-5 w-5 text-[#172019]" />
-          <div className="text-xs">
-            <p className="font-bold text-[#172019]">Merchant Portal</p>
-            <p className="text-neutral-500">Run a ZINGO store</p>
-          </div>
-        </Link>
+        {canAccessMerchantPortal && (
+          <Link
+            to="/store"
+            className="flex items-center gap-3 rounded-2xl border border-black/8 bg-white p-4 hover:border-[#16A34A]"
+          >
+            <Store className="h-5 w-5 text-[#172019]" />
+            <div className="text-xs">
+              <p className="font-bold text-[#172019]">Merchant Portal</p>
+              <p className="text-neutral-500">Run a ZINGO store</p>
+            </div>
+          </Link>
+        )}
       </div>
 
       {isAdmin && (

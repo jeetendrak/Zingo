@@ -3,17 +3,20 @@ import { Link } from 'react-router-dom';
 import { ShoppingBag, Store, Bike, LayoutDashboard, ArrowRight, ShieldCheck, MapPin, Zap } from 'lucide-react';
 import { BrandMark } from '../components/common/BrandMark';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
+import { useAuth } from '../contexts/AuthContext';
 
 const PORTALS = [
   {
+    key: 'customer',
     title: 'Customer App',
     path: '/customer',
     accent: 'bg-[#FFD600] text-[#172019]',
     icon: ShoppingBag,
-    summary: 'Browse nearby dark stores, search essentials, build your cart, place COD orders, and track live delivery.',
+    summary: 'Browse nearby dark stores, search essentials, build your cart, place COD or UPI orders, and track live delivery.',
     cta: 'Open Customer App',
   },
   {
+    key: 'merchant',
     title: 'Merchant Store App',
     path: '/merchant',
     accent: 'bg-[#16A34A] text-white',
@@ -22,6 +25,7 @@ const PORTALS = [
     cta: 'Open Merchant Portal',
   },
   {
+    key: 'delivery',
     title: 'Delivery Partner App',
     path: '/delivery',
     accent: 'bg-[#172019] text-white',
@@ -30,6 +34,7 @@ const PORTALS = [
     cta: 'Open Partner App',
   },
   {
+    key: 'admin',
     title: 'Admin Control Room',
     path: '/admin',
     accent: 'bg-[#F8F9F5] text-[#172019] border border-black/15',
@@ -40,6 +45,17 @@ const PORTALS = [
 ];
 
 export const PortalLandingPage: React.FC = () => {
+  const { user, profile, merchantProfile, isAdmin } = useAuth();
+  const isMerchantUser = Boolean(merchantProfile || profile?.role === 'merchant');
+  const isSignedInRegularCustomer = Boolean(user && !isMerchantUser && !isAdmin);
+
+  const visiblePortals = PORTALS.filter((p) => {
+    if (isSignedInRegularCustomer && (p.key === 'merchant' || p.key === 'admin')) {
+      return false;
+    }
+    return true;
+  });
+
   return (
     <div className="min-h-screen bg-[#F8F9F5] text-[#172019]">
       <header className="border-b border-black/8 bg-white">
@@ -50,19 +66,25 @@ export const PortalLandingPage: React.FC = () => {
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-600">
             <Link to="/customer" className="hover:text-[#172019] whitespace-nowrap shrink-0">Customer</Link>
-            <Link to="/merchant" className="hover:text-[#172019] whitespace-nowrap shrink-0">Merchant</Link>
+            {!isSignedInRegularCustomer && (
+              <Link to="/merchant" className="hover:text-[#172019] whitespace-nowrap shrink-0">Merchant</Link>
+            )}
             <Link to="/delivery" className="hover:text-[#172019] whitespace-nowrap shrink-0">Delivery</Link>
-            <Link to="/admin" className="hover:text-[#172019] whitespace-nowrap shrink-0">Admin</Link>
+            {!isSignedInRegularCustomer && (
+              <Link to="/admin" className="hover:text-[#172019] whitespace-nowrap shrink-0">Admin</Link>
+            )}
           </nav>
 
           <div className="flex items-center gap-2.5 shrink-0">
             <PWAInstallButton />
-            <Link
-              to="/login"
-              className="rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50 whitespace-nowrap shrink-0"
-            >
-              Sign In
-            </Link>
+            {!user && (
+              <Link
+                to="/login"
+                className="rounded-xl border border-black/12 bg-white px-3.5 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50 whitespace-nowrap shrink-0"
+              >
+                Sign In
+              </Link>
+            )}
             <Link
               to="/customer"
               className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#15803D] whitespace-nowrap shrink-0"
@@ -77,7 +99,7 @@ export const PortalLandingPage: React.FC = () => {
         <div className="grid items-stretch gap-8 lg:grid-cols-12">
           <div className="flex flex-col justify-center lg:col-span-6">
             <p className="text-xs font-semibold tracking-wide text-[#16A34A]">
-              Hyperlocal Quick Commerce · 4 Connected Applications
+              Hyperlocal Quick Commerce · Connected Applications
             </p>
             <h1 className="mt-3 font-display text-4xl font-extrabold tracking-tight text-[#172019] sm:text-5xl [text-wrap:balance]">
               Groceries and daily essentials delivered in 10 minutes.
@@ -93,12 +115,14 @@ export const PortalLandingPage: React.FC = () => {
                 Start Shopping
                 <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link
-                to="/store"
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-black/12 bg-white px-5 py-3 text-sm font-semibold text-[#172019] hover:bg-neutral-50"
-              >
-                Partner With ZINGO
-              </Link>
+              {!isSignedInRegularCustomer && (
+                <Link
+                  to="/store"
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-black/12 bg-white px-5 py-3 text-sm font-semibold text-[#172019] hover:bg-neutral-50"
+                >
+                  Partner With ZINGO
+                </Link>
+              )}
             </div>
             <div className="mt-8 flex flex-wrap items-center gap-5 text-xs font-medium text-neutral-600">
               <span className="inline-flex items-center gap-1.5">
@@ -134,8 +158,8 @@ export const PortalLandingPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {PORTALS.map((p) => {
+          <div className={`grid gap-5 sm:grid-cols-2 ${visiblePortals.length <= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-4'}`}>
+            {visiblePortals.map((p) => {
               const Icon = p.icon;
               return (
                 <Link

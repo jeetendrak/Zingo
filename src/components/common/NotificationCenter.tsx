@@ -22,27 +22,32 @@ import type { RefillAlert } from '../../types';
 
 export const NotificationBellButton: React.FC<{ className?: string }> = ({ className = '' }) => {
   const { unreadCount, openRefillAlerts, setDrawerOpen } = useNotifications();
-  const totalBadge = unreadCount + openRefillAlerts.length;
+  const hasOpenRefills = openRefillAlerts.length > 0;
 
   return (
     <button
       type="button"
       onClick={() => setDrawerOpen(true)}
-      aria-label={`Open notifications (${totalBadge} active)`}
+      aria-label={`Open notifications (${unreadCount} unread${hasOpenRefills ? `, ${openRefillAlerts.length} refill alerts` : ''})`}
       className={`relative flex h-10 w-10 items-center justify-center rounded-xl border border-black/8 bg-white text-[#172019] hover:bg-neutral-50 ${className}`}
     >
       <Bell className="h-4 w-4" />
-      {totalBadge > 0 && (
+      {unreadCount > 0 ? (
         <span
           className={`absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold ${
-            openRefillAlerts.length > 0
+            hasOpenRefills
               ? 'bg-red-600 text-white'
               : 'bg-[#FFD600] text-[#172019]'
           }`}
         >
-          {totalBadge > 99 ? '99+' : totalBadge}
+          {unreadCount > 99 ? '99+' : unreadCount}
         </span>
-      )}
+      ) : hasOpenRefills ? (
+        <span
+          title={`${openRefillAlerts.length} open low-stock refill alert(s)`}
+          className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-white bg-red-600"
+        />
+      ) : null}
     </button>
   );
 };

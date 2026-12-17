@@ -134,6 +134,8 @@ export const platformSettingsSchema = z.object({
   minOrderValue: z.number().min(0),
   monthlySubscriptionPrice: z.number().min(0).max(10000).optional(),
   trialDurationDays: z.number().int().min(1).max(90).optional(),
+  globalCodEnabled: z.boolean().optional(),
+  globalUpiEnabled: z.boolean().optional(),
   announcementBanner: z.string().trim().max(300).optional(),
 });
 

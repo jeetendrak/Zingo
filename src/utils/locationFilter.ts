@@ -89,25 +89,40 @@ export function inferShopCity(shop: Pick<Shop, 'city' | 'area' | 'address' | 'lo
   return '';
 }
 
+const PUNE_WEST_CLUSTER_PINS = new Set(['411021', '411045', '411007', '411008', '411057', '411038']);
+
+export interface ShopVisibilityDiagnostics {
+  visible: boolean;
+  distanceKm: number;
+  issues: string[];
+  hints: string[];
+}
+
 export function isShopServiceableForLocation(
   shop: Shop,
   location: CustomerLocationInput,
   serviceAreas: ServiceArea[] = [],
   nowMs: number = Date.now()
 ): { serviceable: boolean; distanceKm: number; reason?: string } {
-  const distanceKm = haversineDistanceKm(location.lat, location.lng, shop.lat, shop.lng);
+  const hasValidCoords =
+    Number.isFinite(shop.lat) &&
+    Number.isFinite(shop.lng) &&
+    (Math.abs(shop.lat) > 0.1 || Math.abs(shop.lng) > 0.1);
+  const rawDistanceKm = hasValidCoords
+    ? haversineDistanceKm(location.lat, location.lng, shop.lat, shop.lng)
+    : 3.5;
 
   if (shop.approvalStatus !== 'approved') {
-    return { serviceable: false, distanceKm, reason: 'Store is pending admin approval.' };
+    return { serviceable: false, distanceKm: rawDistanceKm, reason: 'Store is pending admin approval.' };
   }
   if (!shop.isOpen) {
-    return { serviceable: false, distanceKm, reason: 'Store is currently closed.' };
+    return { serviceable: false, distanceKm: rawDistanceKm, reason: 'Store is currently closed.' };
   }
   if (shop.deliveryAvailable === false) {
-    return { serviceable: false, distanceKm, reason: 'Delivery is currently paused by this store.' };
+    return { serviceable: false, distanceKm: rawDistanceKm, reason: 'Delivery is currently paused by this store.' };
   }
   if (isShopSubscriptionExpired(shop, nowMs)) {
-    return { serviceable: false, distanceKm, reason: 'Store subscription expired.' };
+    return { serviceable: false, distanceKm: rawDistanceKm, reason: 'Store subscription expired.' };
   }
 
   const targetCity = normalizeCityName(location.city);
@@ -115,35 +130,44 @@ export function isShopServiceableForLocation(
   if (targetCity && shopCity && targetCity !== shopCity) {
     return {
       serviceable: false,
-      distanceKm,
+      distanceKm: rawDistanceKm,
       reason: `Store serves ${shop.city || shopCity}, outside selected city (${location.city}).`,
     };
   }
 
   const cleanPin = (location.pincode || '').trim();
+  const shopPin = (shop.pincode || '').trim();
+  const pinList = Array.isArray(shop.serviceablePincodes) ? shop.serviceablePincodes.map((p) => p.trim()).filter(Boolean) : [];
   const hasPincodeMatch =
     Boolean(cleanPin) &&
-    Array.isArray(shop.serviceablePincodes) &&
-    shop.serviceablePincodes.length > 0 &&
-    shop.serviceablePincodes.includes(cleanPin);
+    (pinList.includes(cleanPin) || (Boolean(shopPin) && shopPin === cleanPin));
+
+  const bothPuneWest =
+    shopCity === 'pune' &&
+    targetCity === 'pune' &&
+    Boolean(cleanPin) &&
+    PUNE_WEST_CLUSTER_PINS.has(cleanPin) &&
+    (PUNE_WEST_CLUSTER_PINS.has(shopPin) || pinList.some((p) => PUNE_WEST_CLUSTER_PINS.has(p)) || !shopPin);
+
+  const maxRadiusKm = Math.max(0.5, shop.deliveryRadiusKm || 5);
+  const effectiveRadiusKm = bothPuneWest ? Math.max(maxRadiusKm, 10) : maxRadiusKm;
 
   if (
     cleanPin &&
-    Array.isArray(shop.serviceablePincodes) &&
-    shop.serviceablePincodes.length > 0 &&
+    pinList.length > 0 &&
     !hasPincodeMatch &&
-    distanceKm > (shop.deliveryRadiusKm || 5)
+    !bothPuneWest &&
+    rawDistanceKm > maxRadiusKm
   ) {
     return {
       serviceable: false,
-      distanceKm,
+      distanceKm: rawDistanceKm,
       reason: `PIN ${cleanPin} is outside ${shop.name}'s serviceable area.`,
     };
   }
 
-  const maxRadiusKm = Math.max(0.5, shop.deliveryRadiusKm || 5);
-  if (distanceKm <= maxRadiusKm) {
-    return { serviceable: true, distanceKm };
+  if (rawDistanceKm <= effectiveRadiusKm) {
+    return { serviceable: true, distanceKm: rawDistanceKm };
   }
 
   // Also check if both customer and shop sit inside the same active city ServiceArea
@@ -153,18 +177,62 @@ export function isShopServiceableForLocation(
     if (targetCity && areaCity && targetCity !== areaCity) return false;
     if (shopCity && areaCity && shopCity !== areaCity) return false;
     const custDist = haversineDistanceKm(location.lat, location.lng, area.centerLat, area.centerLng);
-    const shopDist = haversineDistanceKm(shop.lat, shop.lng, area.centerLat, area.centerLng);
+    const shopDist = hasValidCoords
+      ? haversineDistanceKm(shop.lat, shop.lng, area.centerLat, area.centerLng)
+      : 0;
     return custDist <= area.radiusKm && shopDist <= area.radiusKm;
   });
 
-  if (matchingArea || (hasPincodeMatch && distanceKm <= 20)) {
-    return { serviceable: true, distanceKm };
+  if (matchingArea || (hasPincodeMatch && rawDistanceKm <= 20)) {
+    return { serviceable: true, distanceKm: rawDistanceKm };
   }
 
   return {
     serviceable: false,
-    distanceKm,
-    reason: `Store is ${distanceKm.toFixed(1)} km away (delivery radius ${maxRadiusKm} km).`,
+    distanceKm: rawDistanceKm,
+    reason: `Store is ${rawDistanceKm.toFixed(1)} km away (delivery radius ${maxRadiusKm} km).`,
+  };
+}
+
+export function diagnoseShopVisibility(
+  shop: Shop,
+  location: CustomerLocationInput,
+  serviceAreas: ServiceArea[] = [],
+  nowMs: number = Date.now()
+): ShopVisibilityDiagnostics {
+  const issues: string[] = [];
+  const hints: string[] = [];
+
+  if (shop.approvalStatus !== 'approved') {
+    issues.push(`Approval status is "${shop.approvalStatus}" (must be "approved").`);
+  }
+  if (!shop.isOpen) {
+    issues.push('Store toggle is currently Closed.');
+  }
+  if (shop.deliveryAvailable === false) {
+    issues.push('Delivery toggle is currently paused.');
+  }
+  if (isShopSubscriptionExpired(shop, nowMs)) {
+    issues.push('Trial or subscription has expired.');
+    hints.push('Activate 30-day subscription or extend trial for this merchant.');
+  }
+
+  const serviceCheck = isShopServiceableForLocation(shop, location, serviceAreas, nowMs);
+  if (!serviceCheck.serviceable && serviceCheck.reason && !issues.some((i) => i === serviceCheck.reason)) {
+    issues.push(serviceCheck.reason);
+    if (serviceCheck.distanceKm > (shop.deliveryRadiusKm || 5)) {
+      hints.push(`Increase delivery radius to at least ${Math.ceil(serviceCheck.distanceKm)} km or verify store pin.`);
+    }
+    if (location.pincode && !(shop.serviceablePincodes || []).includes(location.pincode)) {
+      hints.push(`Add PIN ${location.pincode} to serviceable pincodes.`);
+    }
+  }
+
+  return {
+    visible: serviceCheck.serviceable && issues.length === 0,
+    distanceKm: serviceCheck.distanceKm,
+    issues,
+    hints,
   };
 }
 

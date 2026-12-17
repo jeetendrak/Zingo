@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   CreditCard,
   Edit3,
+  FileSpreadsheet,
   MapPin,
   Minus,
   Plus,
   Search,
   ShieldCheck,
   Trash2,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -30,21 +33,31 @@ import {
 } from '../../lib/alerts';
 import { createId, logAdminAudit } from '../../lib/firestore';
 import { formatProductPack } from '../../utils/productUnits';
-import { isShopSubscriptionExpired, toTimestampMillis } from '../../utils/locationFilter';
+import {
+  diagnoseShopVisibility,
+  isShopSubscriptionExpired,
+  toTimestampMillis,
+} from '../../utils/locationFilter';
+import { DEFAULT_PUNE_LOCATION, PUNE_DEFAULT_PINCODE } from '../../constants/locations';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
+import { BulkProductUploadModal } from '../../components/common/BulkProductUploadModal';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { LocationSearchBox } from '../../components/common/LocationSearchBox';
 import { ProductImage } from '../../components/common/ProductImage';
 import { EmptyState } from '../../components/common/StateViews';
 import { AdminProductFormModal } from '../../components/admin/AdminProductFormModal';
 import type {
   Category,
   CategoryVisibility,
+  DeliveryMode,
   DeliveryPartnerProfile,
   MerchantProfile,
   MerchantSubscription,
+  PaymentMethod,
   PlatformSettings,
   Product,
+  ServiceArea,
   Shop,
   UserProfile,
 } from '../../types';
@@ -164,8 +177,246 @@ export const AdminMerchantsPage: React.FC<{
   >('all');
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Admin Create Merchant Modal state
+  const [createOpen, setCreateOpen] = useState(false);
+  const [cBizName, setCBizName] = useState('');
+  const [cOwnerName, setCOwnerName] = useState('');
+  const [cEmail, setCEmail] = useState('');
+  const [cPhone, setCPhone] = useState('');
+  const [cOwnerUid, setCOwnerUid] = useState('');
+  const [cGst, setCGst] = useState('');
+  const [cShopName, setCShopName] = useState('');
+  const [cShopDesc, setCShopDesc] = useState('');
+  const [cAddress, setCAddress] = useState(DEFAULT_PUNE_LOCATION.addressText);
+  const [cArea, setCArea] = useState(DEFAULT_PUNE_LOCATION.label);
+  const [cCity, setCCity] = useState(DEFAULT_PUNE_LOCATION.city);
+  const [cPincode, setCPincode] = useState(PUNE_DEFAULT_PINCODE);
+  const [cLat, setCLat] = useState(DEFAULT_PUNE_LOCATION.lat);
+  const [cLng, setCLng] = useState(DEFAULT_PUNE_LOCATION.lng);
+  const [cDeliveryMode, setCDeliveryMode] = useState<DeliveryMode>('zingo_partner');
+  const [cPlanStatus, setCPlanStatus] = useState<'trial' | 'active'>('active');
+  const [cAllowedMethods, setCAllowedMethods] = useState<PaymentMethod[]>(['COD', 'UPI']);
+  const [cSaving, setCSaving] = useState(false);
+
+  // Admin Edit Merchant & Payment Rules Modal state
+  const [editTarget, setEditTarget] = useState<MerchantProfile | null>(null);
+  const [eBizName, setEBizName] = useState('');
+  const [eOwnerName, setEOwnerName] = useState('');
+  const [ePhone, setEPhone] = useState('');
+  const [eGst, setEGst] = useState('');
+  const [eApproval, setEApproval] = useState<'pending' | 'approved' | 'rejected' | 'suspended'>('approved');
+  const [eSubStatus, setESubStatus] = useState<'trial' | 'active' | 'expired'>('active');
+  const [eAllowedMethods, setEAllowedMethods] = useState<PaymentMethod[]>(['COD', 'UPI']);
+  const [eSaving, setESaving] = useState(false);
+
   const trialDays = Math.max(1, settings?.trialDurationDays ?? 7);
   const pendingRenewals = subscriptions.filter((s) => s.status === 'pending_verification');
+
+  const toggleMethodInList = (
+    list: PaymentMethod[],
+    method: PaymentMethod,
+    checked: boolean
+  ): PaymentMethod[] => {
+    if (checked) return Array.from(new Set([...list, method]));
+    return list.filter((m) => m !== method);
+  };
+
+  const openEditMerchant = (m: MerchantProfile) => {
+    setEditTarget(m);
+    setEBizName(m.businessName);
+    setEOwnerName(m.ownerName);
+    setEPhone(m.phone);
+    setEGst(m.gstNumber || '');
+    setEApproval(m.approvalStatus);
+    const curSub = m.subscriptionStatus === 'expired' || m.subscriptionStatus === 'payment_failed'
+      ? 'expired'
+      : m.subscriptionStatus === 'trial'
+      ? 'trial'
+      : 'active';
+    setESubStatus(curSub);
+    setEAllowedMethods(
+      m.allowedPaymentMethods && m.allowedPaymentMethods.length > 0
+        ? m.allowedPaymentMethods
+        : ['COD', 'UPI']
+    );
+  };
+
+  const handleSaveEditMerchant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    if (eAllowedMethods.length === 0) {
+      showToast('error', 'Select payment method', 'Allow at least COD or UPI for this merchant.');
+      return;
+    }
+    setESaving(true);
+    try {
+      const batch = writeBatch(db);
+      const ownedShops = shops.filter((s) => s.merchantId === editTarget.merchantId);
+      const nowMs = Date.now();
+      const trialEnd =
+        editTarget.trialEndAt || Timestamp.fromMillis(nowMs + trialDays * 24 * 60 * 60 * 1000);
+
+      batch.update(doc(db, 'merchants', editTarget.merchantId), {
+        businessName: eBizName.trim(),
+        ownerName: eOwnerName.trim(),
+        phone: ePhone.trim(),
+        ...(eGst.trim() ? { gstNumber: eGst.trim() } : {}),
+        approvalStatus: eApproval,
+        subscriptionStatus: eSubStatus,
+        allowedPaymentMethods: eAllowedMethods,
+        ...(eSubStatus === 'trial' ? { trialEndAt: trialEnd } : {}),
+        updatedAt: serverTimestamp(),
+      });
+
+      for (const s of ownedShops) {
+        batch.update(doc(db, 'shops', s.shopId), {
+          approvalStatus: eApproval,
+          subscriptionStatus: eSubStatus,
+          allowedPaymentMethods: eAllowedMethods,
+          ...(eApproval !== 'approved' ? { isOpen: false } : {}),
+          ...(eSubStatus === 'trial' ? { trialEndAt: trialEnd } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      await logAdminAudit({
+        action: 'ADMIN_EDIT_MERCHANT',
+        targetCollection: 'merchants',
+        targetId: editTarget.merchantId,
+        details: `Updated ${eBizName.trim()} · status=${eApproval} · plan=${eSubStatus} · payment=[${eAllowedMethods.join(', ')}].`,
+      });
+      showToast('success', 'Merchant updated', `${eBizName.trim()} and ${ownedShops.length} store(s) synced.`);
+      setEditTarget(null);
+    } catch (err) {
+      showToast('error', 'Update failed', err instanceof Error ? err.message : 'Unable to save merchant.');
+    } finally {
+      setESaving(false);
+    }
+  };
+
+  const handleCreateMerchant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cBizName.trim() || !cOwnerName.trim() || !cEmail.trim() || !cPhone.trim() || !cShopName.trim()) {
+      showToast('error', 'Missing details', 'Fill in business, owner, email, phone, and store name.');
+      return;
+    }
+    if (cAllowedMethods.length === 0) {
+      showToast('error', 'Select payment method', 'Allow at least COD or UPI for this merchant.');
+      return;
+    }
+    setCSaving(true);
+    try {
+      const merchantId = createId('mrc');
+      const shopId = createId('shp');
+      const subId = `sub_adm_${merchantId}`;
+      const ownerUid = cOwnerUid.trim() || `usr_adm_${merchantId}`;
+      const nowMs = Date.now();
+      const trialStart = Timestamp.fromMillis(nowMs);
+      const trialEnd = Timestamp.fromMillis(nowMs + trialDays * 24 * 60 * 60 * 1000);
+      const periodEnd = Timestamp.fromMillis(nowMs + 30 * 24 * 60 * 60 * 1000);
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'merchants', merchantId), {
+        merchantId,
+        ownerId: ownerUid,
+        businessName: cBizName.trim(),
+        ownerName: cOwnerName.trim(),
+        email: cEmail.trim().toLowerCase(),
+        phone: cPhone.trim(),
+        ...(cGst.trim() ? { gstNumber: cGst.trim() } : {}),
+        approvalStatus: 'approved',
+        subscriptionStatus: cPlanStatus,
+        currentPlan: cPlanStatus === 'active' ? 'monthly_500' : `free_trial_${trialDays}d`,
+        trialStartAt: trialStart,
+        trialEndAt: trialEnd,
+        latestSubscriptionId: subId,
+        allowedPaymentMethods: cAllowedMethods,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'shops', shopId), {
+        shopId,
+        merchantId,
+        ownerId: ownerUid,
+        name: cShopName.trim(),
+        description: cShopDesc.trim() || `${cShopName.trim()} — curated neighborhood essentials`,
+        address: cAddress.trim(),
+        locality: cArea.trim(),
+        area: cArea.trim(),
+        city: cCity.trim() || 'Pune',
+        pincode: cPincode.trim() || PUNE_DEFAULT_PINCODE,
+        serviceablePincodes: [cPincode.trim() || PUNE_DEFAULT_PINCODE],
+        lat: Number(cLat),
+        lng: Number(cLng),
+        deliveryRadiusKm: 8,
+        isOpen: true,
+        deliveryAvailable: true,
+        openTime: '07:00',
+        closeTime: '23:00',
+        prepTimeMins: 8,
+        deliveryMode: cDeliveryMode,
+        selfDeliveryFee: settings?.deliveryFee ?? 25,
+        approvalStatus: 'approved',
+        subscriptionStatus: cPlanStatus,
+        trialEndAt: trialEnd,
+        allowedPaymentMethods: cAllowedMethods,
+        addressVerificationStatus: 'verified',
+        preciseAddressPending: false,
+        rating: 4.8,
+        reviewCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'merchantSubscriptions', subId), {
+        subscriptionId: subId,
+        merchantId,
+        merchantOwnerId: ownerUid,
+        merchantName: cBizName.trim(),
+        planCode: cPlanStatus === 'active' ? 'monthly_500' : `free_trial_${trialDays}d`,
+        planPriceInr: cPlanStatus === 'active' ? (settings?.monthlySubscriptionPrice ?? 500) : 0,
+        status: cPlanStatus,
+        trialStartAt: trialStart,
+        trialEndAt: trialEnd,
+        ...(cPlanStatus === 'active' ? { periodStartAt: trialStart, periodEndAt: periodEnd } : {}),
+        verifiedByAdmin: true,
+        notes: 'Created directly by Super Admin.',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (cOwnerUid.trim()) {
+        batch.update(doc(db, 'users', cOwnerUid.trim()), {
+          role: 'merchant',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      await logAdminAudit({
+        action: 'ADMIN_CREATE_MERCHANT',
+        targetCollection: 'merchants',
+        targetId: merchantId,
+        details: `Admin created merchant ${cBizName.trim()} + shop ${cShopName.trim()} (${cArea.trim()}, ${cPincode.trim()}) with payment=[${cAllowedMethods.join(', ')}].`,
+      });
+      showToast('success', 'Merchant & store created', `${cShopName.trim()} is live for customers.`);
+      setCreateOpen(false);
+      setCBizName('');
+      setCOwnerName('');
+      setCEmail('');
+      setCPhone('');
+      setCOwnerUid('');
+      setCGst('');
+      setCShopName('');
+      setCShopDesc('');
+    } catch (err) {
+      showToast('error', 'Create failed', err instanceof Error ? err.message : 'Unable to create merchant.');
+    } finally {
+      setCSaving(false);
+    }
+  };
 
   const updateMerchantApproval = async (
     m: MerchantProfile,
@@ -277,7 +528,13 @@ export const AdminMerchantsPage: React.FC<{
       const nowMs = Date.now();
       const periodStart = Timestamp.fromMillis(nowMs);
       const periodEnd = Timestamp.fromMillis(nowMs + 30 * 24 * 60 * 60 * 1000);
-      const ownedShops = shops.filter((s) => s.merchantId === sub.merchantId);
+      const linkedMerchant =
+        merchants.find((m) => m.merchantId === sub.merchantId) ||
+        merchants.find((m) => m.ownerId === sub.merchantOwnerId);
+      const targetMerchantId = linkedMerchant?.merchantId || (sub.merchantId.startsWith('pre_') ? '' : sub.merchantId);
+      const ownedShops = targetMerchantId
+        ? shops.filter((s) => s.merchantId === targetMerchantId)
+        : [];
 
       if (approve) {
         batch.update(doc(db, 'merchantSubscriptions', sub.subscriptionId), {
@@ -285,14 +542,17 @@ export const AdminMerchantsPage: React.FC<{
           verifiedByAdmin: true,
           periodStartAt: periodStart,
           periodEndAt: periodEnd,
+          ...(targetMerchantId ? { merchantId: targetMerchantId } : {}),
           updatedAt: serverTimestamp(),
         });
-        batch.update(doc(db, 'merchants', sub.merchantId), {
-          subscriptionStatus: 'active',
-          currentPlan: sub.planCode,
-          latestSubscriptionId: sub.subscriptionId,
-          updatedAt: serverTimestamp(),
-        });
+        if (targetMerchantId) {
+          batch.update(doc(db, 'merchants', targetMerchantId), {
+            subscriptionStatus: 'active',
+            currentPlan: sub.planCode,
+            latestSubscriptionId: sub.subscriptionId,
+            updatedAt: serverTimestamp(),
+          });
+        }
         for (const s of ownedShops) {
           batch.update(doc(db, 'shops', s.shopId), {
             subscriptionStatus: 'active',
@@ -389,19 +649,29 @@ export const AdminMerchantsPage: React.FC<{
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1 rounded-xl border border-black/10 bg-white p-1 text-xs font-semibold">
-          {(['all', 'pending', 'trial', 'active', 'expired'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setFilterTab(t)}
-              className={`rounded-lg px-3 py-1.5 capitalize ${
-                filterTab === t ? 'bg-[#172019] text-white' : 'text-neutral-600'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1 rounded-xl border border-black/10 bg-white p-1 text-xs font-semibold">
+            {(['all', 'pending', 'trial', 'active', 'expired'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setFilterTab(t)}
+                className={`rounded-lg px-3 py-1.5 capitalize ${
+                  filterTab === t ? 'bg-[#172019] text-white' : 'text-neutral-600'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
+          >
+            <Plus className="h-4 w-4" />
+            Create Merchant
+          </button>
         </div>
       </div>
 
@@ -505,14 +775,25 @@ export const AdminMerchantsPage: React.FC<{
                   <p className="text-xs text-neutral-600">
                     Owner: {m.ownerName} · {m.email} · {m.phone}
                   </p>
-                  {Boolean(m.trialEndAt) && (
-                    <p className="mt-0.5 text-[11px] text-neutral-500">
-                      Trial ends: {formatDateTime(m.trialEndAt)}
-                    </p>
-                  )}
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+                    {Boolean(m.trialEndAt) && (
+                      <span>Trial ends: {formatDateTime(m.trialEndAt)} ·</span>
+                    )}
+                    <span className="font-mono font-semibold text-[#172019]">
+                      Payment: {(m.allowedPaymentMethods && m.allowedPaymentMethods.length > 0 ? m.allowedPaymentMethods : ['COD', 'UPI']).join(' · ')}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditMerchant(m)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 bg-white px-3 py-2 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    Edit / Payment Rules
+                  </button>
                   {m.approvalStatus !== 'approved' && (
                     <button
                       type="button"
@@ -602,6 +883,374 @@ export const AdminMerchantsPage: React.FC<{
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {createOpen && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleCreateMerchant}
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-black/8 pb-3">
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-[#172019]">
+                  Create Merchant &amp; Dark Store
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Admin-created merchants are immediately approved with custom COD/UPI payment rules.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Business Name</label>
+                <input
+                  type="text"
+                  required
+                  value={cBizName}
+                  onChange={(e) => setCBizName(e.target.value)}
+                  placeholder="e.g. Pashan Fresh Enterprises"
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Owner Name</label>
+                <input
+                  type="text"
+                  required
+                  value={cOwnerName}
+                  onChange={(e) => setCOwnerName(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Owner Email</label>
+                <input
+                  type="email"
+                  required
+                  value={cEmail}
+                  onChange={(e) => setCEmail(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Phone Number</label>
+                <input
+                  type="tel"
+                  required
+                  value={cPhone}
+                  onChange={(e) => setCPhone(e.target.value)}
+                  placeholder="+91 98..."
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Owner Firebase UID (optional)</label>
+                <input
+                  type="text"
+                  value={cOwnerUid}
+                  onChange={(e) => setCOwnerUid(e.target.value)}
+                  placeholder="Leave blank if offline/managed"
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">GST Number (optional)</label>
+                <input
+                  type="text"
+                  value={cGst}
+                  onChange={(e) => setCGst(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-black/8 pt-3 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">Store Display Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={cShopName}
+                    onChange={(e) => setCShopName(e.target.value)}
+                    placeholder="e.g. Sus Gaon Super Mart"
+                    className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">Fulfilment Mode</label>
+                  <select
+                    value={cDeliveryMode}
+                    onChange={(e) => setCDeliveryMode(e.target.value as DeliveryMode)}
+                    className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                  >
+                    <option value="zingo_partner">ZINGO Delivery Partner</option>
+                    <option value="store_self_delivery">Store Self Delivery</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold">
+                  Search PIN Code or Street to Auto-Pin Location
+                </label>
+                <LocationSearchBox
+                  onSelect={(loc) => {
+                    setCAddress(loc.street || loc.displayName);
+                    setCArea(loc.area);
+                    setCCity(loc.city);
+                    if (loc.pincode) setCPincode(loc.pincode);
+                    setCLat(loc.lat);
+                    setCLng(loc.lng);
+                  }}
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold">Street Address</label>
+                  <input
+                    type="text"
+                    required
+                    value={cAddress}
+                    onChange={(e) => setCAddress(e.target.value)}
+                    className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">Area</label>
+                  <input
+                    type="text"
+                    required
+                    value={cArea}
+                    onChange={(e) => setCArea(e.target.value)}
+                    className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">PIN Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={cPincode}
+                    onChange={(e) => setCPincode(e.target.value)}
+                    className="w-full rounded-xl border border-black/12 px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">Subscription Status</label>
+                  <select
+                    value={cPlanStatus}
+                    onChange={(e) => setCPlanStatus(e.target.value as 'trial' | 'active')}
+                    className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                  >
+                    <option value="active">Active Monthly Plan</option>
+                    <option value="trial">Free Trial ({trialDays} days)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    Allowed Customer Payment Methods (Admin Only)
+                  </label>
+                  <div className="flex gap-4 rounded-xl border border-black/10 bg-[#F8F9F5] px-3.5 py-2 text-xs font-semibold">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={cAllowedMethods.includes('COD')}
+                        onChange={(e) =>
+                          setCAllowedMethods((prev) => toggleMethodInList(prev, 'COD', e.target.checked))
+                        }
+                        className="h-4 w-4 accent-[#16A34A]"
+                      />
+                      Cash on Delivery (COD)
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={cAllowedMethods.includes('UPI')}
+                        onChange={(e) =>
+                          setCAllowedMethods((prev) => toggleMethodInList(prev, 'UPI', e.target.checked))
+                        }
+                        className="h-4 w-4 accent-[#16A34A]"
+                      />
+                      UPI Instant Pay
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="rounded-xl border border-black/12 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={cSaving}
+                className="rounded-xl bg-[#16A34A] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {cSaving ? 'Creating...' : 'Create Merchant & Store'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editTarget && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleSaveEditMerchant}
+            className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-black/8 pb-3">
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-[#172019]">
+                  Edit Merchant · {editTarget.businessName}
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Changes sync across merchant profile and all owned dark stores.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Business Name</label>
+                <input
+                  type="text"
+                  required
+                  value={eBizName}
+                  onChange={(e) => setEBizName(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Owner Name</label>
+                <input
+                  type="text"
+                  required
+                  value={eOwnerName}
+                  onChange={(e) => setEOwnerName(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Phone</label>
+                <input
+                  type="tel"
+                  required
+                  value={ePhone}
+                  onChange={(e) => setEPhone(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">GST Number</label>
+                <input
+                  type="text"
+                  value={eGst}
+                  onChange={(e) => setEGst(e.target.value)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Approval Status</label>
+                <select
+                  value={eApproval}
+                  onChange={(e) => setEApproval(e.target.value as typeof eApproval)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                >
+                  <option value="approved">Approved</option>
+                  <option value="pending">Pending</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Subscription Plan Status</label>
+                <select
+                  value={eSubStatus}
+                  onChange={(e) => setESubStatus(e.target.value as typeof eSubStatus)}
+                  className="w-full rounded-xl border border-black/12 px-3 py-2 text-sm"
+                >
+                  <option value="active">Active</option>
+                  <option value="trial">Trial</option>
+                  <option value="expired">Expired</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold">
+                Merchant-Wise Allowed Payment Methods (Admin Only)
+              </label>
+              <div className="flex flex-wrap gap-4 rounded-xl border border-black/10 bg-[#F8F9F5] p-3 text-xs font-semibold">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={eAllowedMethods.includes('COD')}
+                    onChange={(e) =>
+                      setEAllowedMethods((prev) => toggleMethodInList(prev, 'COD', e.target.checked))
+                    }
+                    className="h-4 w-4 accent-[#16A34A]"
+                  />
+                  Cash on Delivery (COD)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={eAllowedMethods.includes('UPI')}
+                    onChange={(e) =>
+                      setEAllowedMethods((prev) => toggleMethodInList(prev, 'UPI', e.target.checked))
+                    }
+                    className="h-4 w-4 accent-[#16A34A]"
+                  />
+                  UPI Instant Pay
+                </label>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-xl border border-black/12 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={eSaving}
+                className="rounded-xl bg-[#16A34A] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {eSaving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
@@ -705,7 +1354,10 @@ export const AdminPartnersPage: React.FC<{ partners: DeliveryPartnerProfile[] }>
   );
 };
 
-export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
+export const AdminShopsPage: React.FC<{
+  shops: Shop[];
+  serviceAreas?: ServiceArea[];
+}> = ({ shops, serviceAreas = [] }) => {
   const { showToast } = useToast();
   const [editShop, setEditShop] = useState<Shop | null>(null);
   const [address, setAddress] = useState('');
@@ -715,15 +1367,68 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
   const [lat, setLat] = useState(18.5362);
   const [lng, setLng] = useState(73.7927);
   const [saving, setSaving] = useState(false);
+  const [fixingId, setFixingId] = useState<string | null>(null);
 
   const openEditor = (s: Shop) => {
     setEditShop(s);
     setAddress(s.address);
     setArea(s.area);
     setCity(s.city || 'Pune');
-    setPincode(s.pincode || '411021');
+    setPincode(s.pincode || PUNE_DEFAULT_PINCODE);
     setLat(s.lat);
     setLng(s.lng);
+  };
+
+  const handleQuickFixPuneVisibility = async (s: Shop) => {
+    setFixingId(s.shopId);
+    try {
+      const existingPins = Array.isArray(s.serviceablePincodes) ? s.serviceablePincodes : [];
+      const serviceablePincodes = Array.from(
+        new Set([...existingPins, s.pincode || PUNE_DEFAULT_PINCODE, PUNE_DEFAULT_PINCODE].filter(Boolean))
+      );
+      const nextLat =
+        Number.isFinite(s.lat) && (Math.abs(s.lat) > 0.1 || Math.abs(s.lng) > 0.1)
+          ? s.lat
+          : DEFAULT_PUNE_LOCATION.lat;
+      const nextLng =
+        Number.isFinite(s.lng) && (Math.abs(s.lat) > 0.1 || Math.abs(s.lng) > 0.1)
+          ? s.lng
+          : DEFAULT_PUNE_LOCATION.lng;
+
+      await updateDoc(doc(db, 'shops', s.shopId), {
+        approvalStatus: 'approved',
+        isOpen: true,
+        deliveryAvailable: true,
+        subscriptionStatus: 'active',
+        city: s.city || 'Pune',
+        pincode: s.pincode || PUNE_DEFAULT_PINCODE,
+        serviceablePincodes,
+        deliveryRadiusKm: Math.max(8, s.deliveryRadiusKm || 5),
+        lat: nextLat,
+        lng: nextLng,
+        addressVerificationStatus: 'verified',
+        preciseAddressPending: false,
+        updatedAt: serverTimestamp(),
+      });
+      if (s.merchantId) {
+        await updateDoc(doc(db, 'merchants', s.merchantId), {
+          approvalStatus: 'approved',
+          subscriptionStatus: 'active',
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
+      await logAdminAudit({
+        action: 'QUICK_FIX_SHOP_PUNE_VISIBILITY',
+        targetCollection: 'shops',
+        targetId: s.shopId,
+        details: `Enabled Pune (411021) storefront visibility for ${s.name}.`,
+      });
+      showToast('success', 'Store visible in Pune (411021)', `${s.name} is now live for Pashan/Sus Gaon customers.`);
+    } catch (err) {
+      showToast('error', 'Quick fix failed', err instanceof Error ? err.message : 'Unable to update store.');
+    } finally {
+      setFixingId(null);
+    }
   };
 
   const handleSaveAddress = async (e: React.FormEvent) => {
@@ -790,61 +1495,88 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
         <EmptyState title="No shops available" description="Seed demo stores or approve a merchant." />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {shops.map((s) => (
-            <div key={s.shopId} className="rounded-2xl border border-black/8 bg-white p-5 space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold uppercase">
-                    <span className="text-[#16A34A]">{s.approvalStatus}</span>
-                    <span>·</span>
-                    <span className="text-neutral-600">
-                      {s.area}, {s.city || 'Pune'} {s.pincode || ''}
+          {shops.map((s) => {
+            const diag = diagnoseShopVisibility(s, DEFAULT_PUNE_LOCATION, serviceAreas);
+            return (
+              <div key={s.shopId} className="rounded-2xl border border-black/8 bg-white p-5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold uppercase">
+                      <span className="text-[#16A34A]">{s.approvalStatus}</span>
+                      <span>·</span>
+                      <span className="text-neutral-600">
+                        {s.area}, {s.city || 'Pune'} {s.pincode || ''}
+                      </span>
+                    </div>
+                    <h2 className="mt-1 font-display text-base font-bold text-[#172019]">{s.name}</h2>
+                    <p className="mt-1 text-xs text-neutral-600">{s.address}</p>
+                    <p className="mt-1 text-[11px] text-neutral-500">
+                      Hours: {s.openTime}–{s.closeTime} · Radius {s.deliveryRadiusKm} km · Mode:{' '}
+                      <strong className="text-[#172019]">
+                        {s.deliveryMode === 'store_self_delivery'
+                          ? 'Option A (Store Self Delivery)'
+                          : 'Option B (ZINGO Partner)'}
+                      </strong>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleShop(s)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                      s.isOpen ? 'bg-[#16A34A] text-white' : 'bg-red-50 text-red-600'
+                    }`}
+                  >
+                    {s.isOpen ? 'Open' : 'Closed'}
+                  </button>
+                </div>
+
+                {diag.visible ? (
+                  <div className="flex items-center gap-1.5 rounded-xl bg-[#16A34A]/8 px-3 py-2 text-[11px] font-semibold text-[#16A34A]">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Visible to Pune ({PUNE_DEFAULT_PINCODE}) customers · {diag.distanceKm.toFixed(1)} km from Pashan
                     </span>
                   </div>
-                  <h2 className="mt-1 font-display text-base font-bold text-[#172019]">{s.name}</h2>
-                  <p className="mt-1 text-xs text-neutral-600">{s.address}</p>
-                  <p className="mt-1 text-[11px] text-neutral-500">
-                    Hours: {s.openTime}–{s.closeTime} · Radius {s.deliveryRadiusKm} km · Mode:{' '}
-                    <strong className="text-[#172019]">
-                      {s.deliveryMode === 'store_self_delivery'
-                        ? 'Option A (Store Self Delivery)'
-                        : 'Option B (ZINGO Partner)'}
-                    </strong>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toggleShop(s)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-                    s.isOpen ? 'bg-[#16A34A] text-white' : 'bg-red-50 text-red-600'
-                  }`}
-                >
-                  {s.isOpen ? 'Open' : 'Closed'}
-                </button>
-              </div>
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-950">
+                    <div className="flex items-start gap-1.5 font-semibold">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                      <span>Hidden on Pune ({PUNE_DEFAULT_PINCODE}): {diag.issues.join(' ')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={fixingId === s.shopId}
+                      onClick={() => handleQuickFixPuneVisibility(s)}
+                      className="rounded-lg bg-[#172019] px-3 py-1.5 font-bold text-white hover:bg-black disabled:opacity-50"
+                    >
+                      {fixingId === s.shopId ? 'Applying fix…' : 'Quick Fix for Pune Visibility'}
+                    </button>
+                  </div>
+                )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/6 pt-3 text-[11px]">
-                <span
-                  className={`inline-flex items-center gap-1 font-semibold ${
-                    s.preciseAddressPending ? 'text-amber-700' : 'text-[#16A34A]'
-                  }`}
-                >
-                  <MapPin className="h-3.5 w-3.5" />
-                  {s.preciseAddressPending
-                    ? 'Locality Verified (Precise Street Address Pending)'
-                    : 'Street Address Verified'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openEditor(s)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1 font-semibold text-[#172019] hover:bg-neutral-50"
-                >
-                  <Edit3 className="h-3 w-3" />
-                  Verify / Edit Address
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/6 pt-3 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      s.preciseAddressPending ? 'text-amber-700' : 'text-[#16A34A]'
+                    }`}
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    {s.preciseAddressPending
+                      ? 'Locality Verified (Precise Street Address Pending)'
+                      : 'Street Address Verified'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openEditor(s)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1 font-semibold text-[#172019] hover:bg-neutral-50"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    Verify / Edit Address
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -854,6 +1586,21 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
             <h2 className="font-display text-lg font-bold text-[#172019]">
               Verify Store Address · {editShop.name}
             </h2>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">
+                Search PIN Code or Street Address to Auto-Pin
+              </label>
+              <LocationSearchBox
+                onSelect={(loc) => {
+                  setAddress(loc.street || loc.displayName);
+                  setArea(loc.area);
+                  setCity(loc.city);
+                  if (loc.pincode) setPincode(loc.pincode);
+                  setLat(loc.lat);
+                  setLng(loc.lng);
+                }}
+              />
+            </div>
             <div>
               <label className="mb-1 block text-xs font-semibold">Street Address</label>
               <input
@@ -872,7 +1619,7 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
                   required
                   value={area}
                   onChange={(e) => setArea(e.target.value)}
-                  className="w-full rounded-xl border border-black/15 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-black/15 px-3.5 py-2 text-sm"
                 />
               </div>
               <div>
@@ -882,7 +1629,7 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
                   required
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="w-full rounded-xl border border-black/15 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-black/15 px-3.5 py-2 text-sm"
                 />
               </div>
               <div>
@@ -892,7 +1639,7 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
                   required
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value)}
-                  className="w-full rounded-xl border border-black/15 px-3 py-2 font-mono text-sm"
+                  className="w-full rounded-xl border border-black/15 px-3.5 py-2 font-mono text-sm"
                 />
               </div>
             </div>
@@ -905,7 +1652,7 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
                   required
                   value={lat}
                   onChange={(e) => setLat(Number(e.target.value))}
-                  className="w-full rounded-xl border border-black/15 px-3 py-2 font-mono text-sm"
+                  className="w-full rounded-xl border border-black/15 px-3.5 py-2 font-mono text-sm"
                 />
               </div>
               <div>
@@ -916,7 +1663,7 @@ export const AdminShopsPage: React.FC<{ shops: Shop[] }> = ({ shops }) => {
                   required
                   value={lng}
                   onChange={(e) => setLng(Number(e.target.value))}
-                  className="w-full rounded-xl border border-black/15 px-3 py-2 font-mono text-sm"
+                  className="w-full rounded-xl border border-black/15 px-3.5 py-2 font-mono text-sm"
                 />
               </div>
             </div>
@@ -1207,6 +1954,7 @@ export const AdminProductsInventoryPage: React.FC<{
   const [catFilter, setCatFilter] = useState('all');
   const [lowOnly, setLowOnly] = useState(mode === 'inventory');
   const [modalOpen, setModalOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
@@ -1325,17 +2073,27 @@ export const AdminProductsInventoryPage: React.FC<{
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setEditingProduct(null);
-            setModalOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
-        >
-          <Plus className="h-4 w-4" />
-          Add Product
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBulkOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 bg-white px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-neutral-50"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-[#16A34A]" />
+            Bulk Excel / CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingProduct(null);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
+          >
+            <Plus className="h-4 w-4" />
+            Add Product
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -1553,6 +2311,16 @@ export const AdminProductsInventoryPage: React.FC<{
           setModalOpen(false);
           setEditingProduct(null);
         }}
+      />
+
+      <BulkProductUploadModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        mode="admin"
+        shops={shops}
+        defaultShopId={shopFilter !== 'all' ? shopFilter : shops[0]?.shopId || ''}
+        categories={categories}
+        products={products}
       />
 
       <ConfirmModal

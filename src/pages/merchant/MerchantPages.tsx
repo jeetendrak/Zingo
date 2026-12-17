@@ -5,7 +5,11 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   Clock,
+  Copy,
+  CreditCard,
+  FileSpreadsheet,
   FolderPlus,
   Minus,
   Plus,
@@ -38,11 +42,14 @@ import {
   parseLegacyPackUnit,
   UNIT_PRESETS,
 } from '../../utils/productUnits';
+import { reverseGeocodeCoords } from '../../utils/locationSearch';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
+import { BulkProductUploadModal } from '../../components/common/BulkProductUploadModal';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap } from '../../components/common/LeafletMap';
+import { LocationSearchBox } from '../../components/common/LocationSearchBox';
 import { ProductImage } from '../../components/common/ProductImage';
 import {
   PRODUCT_PRESET_IMAGES,
@@ -54,7 +61,9 @@ import type {
   CategoryRequest,
   DeliveryMode,
   MerchantProfile,
+  MerchantSubscription,
   Order,
+  PlatformSettings,
   Product,
   Shop,
 } from '../../types';
@@ -62,10 +71,14 @@ import type {
 export const MerchantOnboardingOrApproval: React.FC<{
   merchant: MerchantProfile | null;
   shop: Shop | null;
-}> = ({ merchant, shop }) => {
-  const { user, profile, refreshProfiles } = useAuth();
+  subscriptions?: MerchantSubscription[];
+  platformSettings?: PlatformSettings;
+}> = ({ merchant, shop, subscriptions = [], platformSettings }) => {
+  const { user, profile, isAdmin, refreshProfiles } = useAuth();
   const { showToast } = useToast();
   const [submitting, setSubmitting] = useState(false);
+  const [txRef, setTxRef] = useState('');
+  const [payingSubscription, setPayingSubscription] = useState(false);
 
   const form = useForm<MerchantRegisterValues>({
     resolver: zodResolver(merchantRegisterSchema),
@@ -88,6 +101,58 @@ export const MerchantOnboardingOrApproval: React.FC<{
   const lat = form.watch('lat');
   const lng = form.watch('lng');
 
+  const onboardingFee = platformSettings?.monthlySubscriptionPrice ?? 500;
+  const subUpi = platformSettings?.upiConfig?.subscriptionUpi;
+  const hasSubmittedSubscription = subscriptions.some((s) =>
+    ['pending_verification', 'active', 'trial'].includes(s.status)
+  );
+  const mustPaySubscriptionFirst =
+    !merchant &&
+    !isAdmin &&
+    profile?.role !== 'merchant' &&
+    !hasSubmittedSubscription;
+
+  const handlePayOnboardingSubscription = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    const cleanRef = txRef.trim();
+    if (cleanRef.length < 4) {
+      showToast('error', 'Enter valid UTR / Reference', 'Enter at least 4 characters from your UPI receipt.');
+      return;
+    }
+    setPayingSubscription(true);
+    try {
+      const subId = `sub_onb_${user.uid}`;
+      await setDoc(doc(db, 'merchantSubscriptions', subId), {
+        subscriptionId: subId,
+        merchantId: `pre_${user.uid}`,
+        merchantOwnerId: user.uid,
+        merchantName: profile?.displayName || user.email || 'Merchant Applicant',
+        planCode: 'monthly_500',
+        planPriceInr: onboardingFee,
+        status: 'pending_verification',
+        verifiedByAdmin: false,
+        paymentReference: cleanRef.slice(0, 128),
+        notes: 'Initial merchant onboarding subscription payment.',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(
+        'success',
+        'Subscription payment recorded',
+        'You can now complete your merchant and dark store registration details.'
+      );
+    } catch (err) {
+      showToast(
+        'error',
+        'Subscription submission failed',
+        err instanceof Error ? err.message : 'Unable to record subscription payment.'
+      );
+    } finally {
+      setPayingSubscription(false);
+    }
+  };
+
   const onSubmit = async (values: MerchantRegisterValues) => {
     if (!user) return;
     setSubmitting(true);
@@ -106,6 +171,9 @@ export const MerchantOnboardingOrApproval: React.FC<{
         approvalStatus: 'pending',
         subscriptionStatus: 'trial',
         currentPlan: 'monthly_500',
+        ...(subscriptions[0]?.subscriptionId
+          ? { latestSubscriptionId: subscriptions[0].subscriptionId }
+          : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -182,20 +250,108 @@ export const MerchantOnboardingOrApproval: React.FC<{
           </p>
         )}
         <p className="mt-4 text-xs text-neutral-500">
-          An administrator must approve your merchant account before your storefront appears to ZINGO customers (7-day free trial starts on approval).
+          An administrator must approve your merchant account before your storefront appears to ZINGO customers.
         </p>
+      </div>
+    );
+  }
+
+  if (mustPaySubscriptionFirst) {
+    const upiId = subUpi?.upiId || 'zingo.subscriptions@okicici';
+    return (
+      <div className="mx-auto max-w-xl rounded-3xl border border-black/10 bg-white p-6 sm:p-8 space-y-5">
+        <div className="flex items-start gap-3">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#FFD600]/25 text-[#172019]">
+            <CreditCard className="h-6 w-6" />
+          </div>
+          <div>
+            <p className="font-mono text-[11px] font-bold uppercase tracking-wide text-[#16A34A]">
+              Step 1 of 2 · Merchant Plan Required
+            </p>
+            <h1 className="mt-0.5 font-display text-2xl font-extrabold text-[#172019]">
+              Activate Merchant Subscription
+            </h1>
+            <p className="mt-1 text-xs text-neutral-600">
+              Only registered merchants can onboard a ZINGO dark store. Complete the{' '}
+              <strong>{formatCurrency(onboardingFee)}/month</strong> merchant subscription payment first to unlock store registration.
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-black/10 bg-[#F8F9F5] p-4 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-bold text-[#172019]">
+                Pay {formatCurrency(onboardingFee)} via UPI
+              </p>
+              <p className="mt-0.5 text-neutral-600">
+                Payee: <strong>{subUpi?.displayName || 'ZINGO Merchant Subscriptions'}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(upiId);
+                  showToast('success', 'UPI ID copied', upiId);
+                } catch {
+                  showToast('info', 'Copy UPI ID', upiId);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 bg-white px-3 py-1.5 font-mono text-xs font-bold text-[#172019]"
+            >
+              <Copy className="h-3.5 w-3.5 text-[#16A34A]" />
+              {upiId}
+            </button>
+          </div>
+          {subUpi?.notes && <p className="text-[11px] text-neutral-500">{subUpi.notes}</p>}
+        </div>
+
+        <form onSubmit={handlePayOnboardingSubscription} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-[#172019]">
+              UPI Transaction / UTR Reference Number
+            </label>
+            <input
+              type="text"
+              required
+              minLength={4}
+              value={txRef}
+              onChange={(e) => setTxRef(e.target.value)}
+              placeholder="e.g., 435612908765"
+              className="w-full rounded-xl border border-black/15 px-3.5 py-2.5 font-mono text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={payingSubscription || txRef.trim().length < 4}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-5 py-3 text-sm font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            {payingSubscription ? 'Submitting Payment...' : 'Submit Subscription Payment & Continue'}
+          </button>
+        </form>
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-3xl rounded-3xl border border-black/8 bg-white p-6 sm:p-8">
-      <h1 className="font-display text-2xl font-extrabold text-[#172019]">
-        Register Your ZINGO Dark Store
-      </h1>
-      <p className="mt-1 text-sm text-neutral-600">
-        Includes a 7-day free trial upon Super Admin approval (₹500/month thereafter).
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="font-display text-2xl font-extrabold text-[#172019]">
+            Register Your ZINGO Dark Store
+          </h1>
+          <p className="mt-1 text-sm text-neutral-600">
+            Step 2 of 2 · Complete your store profile for Super Admin verification.
+          </p>
+        </div>
+        {hasSubmittedSubscription && (
+          <span className="rounded-xl bg-[#16A34A]/10 px-3 py-1.5 text-xs font-bold text-[#16A34A]">
+            Subscription Payment Submitted
+          </span>
+        )}
+      </div>
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="mt-6 space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -311,20 +467,44 @@ export const MerchantOnboardingOrApproval: React.FC<{
           </div>
         </div>
 
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <label className="text-xs font-semibold">Click Map to Pin Store Location</label>
+        <div className="rounded-2xl border border-black/8 bg-[#F8F9F5] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label className="text-xs font-bold text-[#172019]">
+                Quick Store Location Lookup (Type PIN Code or Street / Area)
+              </label>
+              <p className="text-[11px] text-neutral-500">
+                Type a Pune PIN (e.g. 411021) or area (e.g. Sus Gaon) to auto-pin the map and fill details.
+              </p>
+            </div>
             <span className="font-mono text-[11px] text-neutral-500">
               {lat.toFixed(4)}, {lng.toFixed(4)}
             </span>
           </div>
+          <LocationSearchBox
+            onSelect={(loc) => {
+              form.setValue('lat', loc.lat);
+              form.setValue('lng', loc.lng);
+              if (loc.area) form.setValue('shopArea', loc.area);
+              if (loc.city) form.setValue('shopCity', loc.city);
+              if (loc.pincode) form.setValue('shopPincode', loc.pincode);
+              if (loc.street) form.setValue('shopAddress', loc.street);
+            }}
+          />
           <LeafletMap
             center={[lat, lng]}
-            zoom={13}
+            zoom={14}
             markers={[{ id: 'store', lat, lng, label: 'Store Location', color: 'green' }]}
-            onPickLocation={(newLat, newLng) => {
+            onPickLocation={async (newLat, newLng) => {
               form.setValue('lat', newLat);
               form.setValue('lng', newLng);
+              const rev = await reverseGeocodeCoords(newLat, newLng);
+              if (rev.area) form.setValue('shopArea', rev.area);
+              if (rev.city) form.setValue('shopCity', rev.city);
+              if (rev.pincode) form.setValue('shopPincode', rev.pincode);
+              if (!form.getValues('shopAddress') && rev.street) {
+                form.setValue('shopAddress', rev.street);
+              }
             }}
             heightClass="h-56"
           />
@@ -347,10 +527,21 @@ export const MerchantDashboardPage: React.FC<{
   shop: Shop | null;
   products: Product[];
   orders: Order[];
+  subscriptions?: MerchantSubscription[];
+  platformSettings?: PlatformSettings;
   loading: boolean;
   isSubscriptionExpired?: boolean;
   trialDaysRemaining?: number | null;
-}> = ({ merchant, shop, products, orders, loading, isSubscriptionExpired = false }) => {
+}> = ({
+  merchant,
+  shop,
+  products,
+  orders,
+  subscriptions = [],
+  platformSettings,
+  loading,
+  isSubscriptionExpired = false,
+}) => {
   const { showToast } = useToast();
   const location = useLocation();
   const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
@@ -358,7 +549,14 @@ export const MerchantDashboardPage: React.FC<{
 
   if (loading) return <LoadingSkeleton rows={4} />;
   if (!merchant || merchant.approvalStatus !== 'approved' || !shop) {
-    return <MerchantOnboardingOrApproval merchant={merchant} shop={shop} />;
+    return (
+      <MerchantOnboardingOrApproval
+        merchant={merchant}
+        shop={shop}
+        subscriptions={subscriptions}
+        platformSettings={platformSettings}
+      />
+    );
   }
 
   const incoming = orders.filter((o) => o.orderStatus === 'pending');
@@ -777,19 +975,35 @@ export const MerchantStoreProfilePage: React.FC<{
           </label>
         </div>
 
-        <div>
-          <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-semibold">Store Pickup Coordinates (Click map to adjust)</span>
+        <div className="rounded-2xl border border-black/8 bg-[#F8F9F5] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#172019]">
+              Find by PIN / Street or Tap Map to Auto-Pin Store
+            </span>
             <span className="font-mono text-neutral-500">{lat.toFixed(4)}, {lng.toFixed(4)}</span>
           </div>
+          <LocationSearchBox
+            onSelect={(loc) => {
+              form.setValue('lat', loc.lat);
+              form.setValue('lng', loc.lng);
+              if (loc.area) form.setValue('area', loc.area);
+              if (loc.city) form.setValue('city', loc.city);
+              if (loc.pincode) form.setValue('pincode', loc.pincode);
+              if (loc.street) form.setValue('address', loc.street);
+            }}
+          />
           <LeafletMap
             center={[lat, lng]}
             zoom={14}
             markers={[{ id: shop.shopId, lat, lng, label: shop.name, color: 'green' }]}
             circles={[{ lat, lng, radiusMeters: (form.watch('deliveryRadiusKm') || 5) * 1000 }]}
-            onPickLocation={(newLat, newLng) => {
+            onPickLocation={async (newLat, newLng) => {
               form.setValue('lat', newLat);
               form.setValue('lng', newLng);
+              const rev = await reverseGeocodeCoords(newLat, newLng);
+              if (rev.area) form.setValue('area', rev.area);
+              if (rev.city) form.setValue('city', rev.city);
+              if (rev.pincode) form.setValue('pincode', rev.pincode);
             }}
             heightClass="h-56"
           />
@@ -818,6 +1032,7 @@ export const MerchantCataloguePage: React.FC<{
   const [searchTerm, setSearchTerm] = useState('');
   const [catFilter, setCatFilter] = useState('all');
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   if (!shop) {
     return (
@@ -874,13 +1089,23 @@ export const MerchantCataloguePage: React.FC<{
           <h1 className="font-display text-2xl font-bold text-[#172019]">Catalogue & Inventory</h1>
           <p className="text-xs text-neutral-500">{products.length} products in {shop.name}</p>
         </div>
-        <Link
-          to={`${basePath}/products/new`}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
-        >
-          <Plus className="h-4 w-4" />
-          Add Product
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBulkOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 bg-white px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-neutral-50"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-[#16A34A]" />
+            Bulk Excel / CSV Upload
+          </button>
+          <Link
+            to={`${basePath}/products/new`}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2.5 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
+          >
+            <Plus className="h-4 w-4" />
+            Add Product
+          </Link>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -1018,6 +1243,16 @@ export const MerchantCataloguePage: React.FC<{
           setDeleteTarget(null);
         }}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <BulkProductUploadModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        mode="merchant"
+        shops={[shop]}
+        defaultShopId={shop.shopId}
+        categories={categories}
+        products={products}
       />
     </div>
   );

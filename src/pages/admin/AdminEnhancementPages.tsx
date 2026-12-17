@@ -424,17 +424,29 @@ export const AdminPaymentSettingsPage: React.FC<{ settings: PlatformSettings }> 
 }) => {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const [globalCodEnabled, setGlobalCodEnabled] = useState<boolean>(
+    settings.globalCodEnabled ?? true
+  );
+  const [globalUpiEnabled, setGlobalUpiEnabled] = useState<boolean>(
+    settings.globalUpiEnabled ?? true
+  );
   const [upiConfig, setUpiConfig] = useState<PlatformUpiConfig>(
     settings.upiConfig || DEFAULT_UPI_CONFIG
   );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    setGlobalCodEnabled(settings.globalCodEnabled ?? true);
+    setGlobalUpiEnabled(settings.globalUpiEnabled ?? true);
     setUpiConfig(settings.upiConfig || DEFAULT_UPI_CONFIG);
   }, [settings]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!globalCodEnabled && !globalUpiEnabled) {
+      showToast('error', 'Select at least one payment method', 'Enable COD, UPI, or both globally.');
+      return;
+    }
     setSaving(true);
     try {
       await setDoc(
@@ -450,7 +462,9 @@ export const AdminPaymentSettingsPage: React.FC<{ settings: PlatformSettings }> 
           minOrderValue: settings.minOrderValue,
           monthlySubscriptionPrice: settings.monthlySubscriptionPrice ?? 500,
           trialDurationDays: settings.trialDurationDays ?? 7,
-          onlinePaymentsEnabled: false,
+          onlinePaymentsEnabled: globalUpiEnabled,
+          globalCodEnabled,
+          globalUpiEnabled,
           autoSettlementsEnabled: false,
           upiConfig,
           updatedBy: user?.uid || '',
@@ -462,9 +476,9 @@ export const AdminPaymentSettingsPage: React.FC<{ settings: PlatformSettings }> 
         action: 'UPDATE_UPI_PAYMENT_SETTINGS',
         targetCollection: 'settings',
         targetId: 'platform',
-        details: `Updated Admin UPI settings (subUpi=${upiConfig.subscriptionUpi.upiId}, orderUpi=${upiConfig.customerOrderUpi.upiId}).`,
+        details: `Updated Admin payment settings (globalCOD=${globalCodEnabled}, globalUPI=${globalUpiEnabled}, subUpi=${upiConfig.subscriptionUpi.upiId}, orderUpi=${upiConfig.customerOrderUpi.upiId}).`,
       });
-      showToast('success', 'UPI configuration saved');
+      showToast('success', 'Payment & UPI configuration saved');
     } catch (err) {
       showToast('error', 'Save failed', err instanceof Error ? err.message : 'Unable to save UPI config.');
     } finally {
@@ -476,24 +490,56 @@ export const AdminPaymentSettingsPage: React.FC<{ settings: PlatformSettings }> 
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="font-display text-2xl font-bold text-[#172019]">
-          Payment Settings · UPI Configuration
+          Payment Settings · COD, UPI &amp; Merchant Controls
         </h1>
         <p className="text-xs text-neutral-500">
-          Manage platform UPI IDs separately for Merchant Subscriptions, Customer Collections, and Settlement tracking.
+          Super Admin exclusively controls global COD/UPI availability and merchant-wise payment permissions.
         </p>
       </div>
 
       <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
         <div>
-          <p className="font-bold">Free-Plan Security & Gateway Boundary</p>
+          <p className="font-bold">Admin-Controlled Checkout &amp; UPI Verification</p>
           <p className="mt-0.5">
-            Customer checkout currently operates on <strong>Cash on Delivery (COD)</strong>. No payment gateway API secrets are stored in Firestore or frontend code, and automated bank payouts are disabled on the Firebase Spark free plan.
+            Enable or restrict <strong>COD</strong> and <strong>UPI</strong> platform-wide below, or set merchant-specific payment permissions inside <strong>Merchants &amp; Verification</strong>. Paid UPI orders lock customer cancellation automatically.
           </p>
         </div>
       </div>
 
       <form onSubmit={handleSave} className="space-y-5">
+        <section className="rounded-2xl border border-black/8 bg-white p-6 space-y-3">
+          <h2 className="font-display text-base font-bold text-[#172019]">
+            Global Checkout Payment Methods (Admin Only)
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-black/12 p-3.5 text-xs">
+              <input
+                type="checkbox"
+                checked={globalCodEnabled}
+                onChange={(e) => setGlobalCodEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#16A34A]"
+              />
+              <div>
+                <p className="font-bold text-[#172019]">Cash on Delivery (COD)</p>
+                <p className="text-neutral-500">Allow customers to pay cash or UPI on delivery handover.</p>
+              </div>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-black/12 p-3.5 text-xs">
+              <input
+                type="checkbox"
+                checked={globalUpiEnabled}
+                onChange={(e) => setGlobalUpiEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#16A34A]"
+              />
+              <div>
+                <p className="font-bold text-[#172019]">Instant UPI Prepayment</p>
+                <p className="text-neutral-500">Allow customers to pay via UPI at checkout (cancellation locked after payment).</p>
+              </div>
+            </label>
+          </div>
+        </section>
+
         {/* 1. Merchant Subscription UPI */}
         <section className="rounded-2xl border border-black/8 bg-white p-6 space-y-3">
           <div className="flex items-center justify-between">

@@ -99,6 +99,18 @@ export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) =>
                       ? 'Store Self Delivery'
                       : 'ZINGO Rider'}
                   </span>
+                  <span>·</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                      order.paymentStatus === 'paid'
+                        ? 'bg-[#16A34A]/10 text-[#16A34A]'
+                        : 'bg-neutral-100 text-neutral-700'
+                    }`}
+                  >
+                    {order.paymentMethod === 'UPI' && order.paymentStatus === 'paid'
+                      ? 'UPI PAID (₹0 COD)'
+                      : `${order.paymentMethod} (${order.paymentStatus})`}
+                  </span>
                 </div>
                 <p className="mt-1 font-display text-base font-bold text-[#172019]">
                   {order.customerName} · {order.items.length} item(s)
@@ -548,7 +560,7 @@ export const MerchantSubscriptionPage: React.FC<{
 
   const currentStatus = isSubscriptionExpired
     ? 'expired'
-    : shop.subscriptionStatus || merchant.subscriptionStatus || 'trial';
+    : shop?.subscriptionStatus || merchant?.subscriptionStatus || 'trial';
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -578,10 +590,10 @@ export const MerchantSubscriptionPage: React.FC<{
         <div className="rounded-2xl border border-black/8 bg-white p-5">
           <p className="text-xs font-semibold text-neutral-500">Trial / Plan Window</p>
           <p className="mt-2 text-xs font-semibold text-[#172019]">
-            Started: {formatDateTime(merchant.trialStartAt)}
+            Started: {formatDateTime(merchant?.trialStartAt)}
           </p>
           <p className="mt-1 text-xs font-semibold text-[#172019]">
-            Ends: {formatDateTime(shop.trialEndAt || merchant.trialEndAt)}
+            Ends: {formatDateTime(shop?.trialEndAt || merchant?.trialEndAt)}
           </p>
         </div>
 

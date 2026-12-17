@@ -49,17 +49,23 @@ const CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>
 };
 
 export const CustomerHomePage: React.FC = () => {
-  const { user, isAdmin } = useAuth();
+  const { user, profile, merchantProfile, isAdmin } = useAuth();
+  const canAccessMerchantPortal =
+    Boolean(merchantProfile) || profile?.role === 'merchant' || isAdmin;
   const { selectedLocation, recentlyViewedIds } = useCart();
   const { showToast } = useToast();
   const { shops, categories, products, coupons, serviceAreas, settings, loading, error, reload } =
     useCustomerCatalog();
   const [seeding, setSeeding] = useState(false);
   const [frequentIds, setFrequentIds] = useState<string[]>([]);
+  const [historyShopIds, setHistoryShopIds] = useState<string[]>([]);
+  const [recentOrders, setRecentOrders] = useState<Order[]>([]);
 
   useEffect(() => {
     if (!user || !user.emailVerified) {
       setFrequentIds([]);
+      setHistoryShopIds([]);
+      setRecentOrders([]);
       return;
     }
     let active = true;
@@ -73,18 +79,37 @@ export const CustomerHomePage: React.FC = () => {
           )
         );
         if (!active) return;
+        const ordersList = snap.docs
+          .map((d) => d.data() as Order)
+          .sort((a, b) => {
+            const at = typeof a.createdAt === 'object' && a.createdAt && 'toMillis' in a.createdAt ? (a.createdAt as { toMillis: () => number }).toMillis() : 0;
+            const bt = typeof b.createdAt === 'object' && b.createdAt && 'toMillis' in b.createdAt ? (b.createdAt as { toMillis: () => number }).toMillis() : 0;
+            return bt - at;
+          });
+        setRecentOrders(ordersList);
+
         const counts = new Map<string, number>();
-        for (const docSnap of snap.docs) {
-          const order = docSnap.data() as Order;
+        const shopCounts = new Map<string, number>();
+        for (const order of ordersList) {
+          if (order.shopId) {
+            shopCounts.set(order.shopId, (shopCounts.get(order.shopId) || 0) + 1);
+          }
           for (const item of order.items || []) {
             counts.set(item.productId, (counts.get(item.productId) || 0) + item.quantity);
           }
         }
-        const sorted = Array.from(counts.entries())
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 6)
-          .map(([id]) => id);
-        setFrequentIds(sorted);
+        setFrequentIds(
+          Array.from(counts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([id]) => id)
+        );
+        setHistoryShopIds(
+          Array.from(shopCounts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 4)
+            .map(([id]) => id)
+        );
       } catch {
         // Ignore if no orders yet
       }
@@ -144,6 +169,14 @@ export const CustomerHomePage: React.FC = () => {
         .map((id) => eligibleProducts.find((p) => p.productId === id))
         .filter((p): p is NonNullable<typeof p> => Boolean(p)),
     [frequentIds, eligibleProducts]
+  );
+
+  const historyRecommendedShops = useMemo(
+    () =>
+      historyShopIds
+        .map((id) => nearbyShops.find((entry) => entry.shop.shopId === id))
+        .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry)),
+    [historyShopIds, nearbyShops]
   );
 
   const handleSeedDemo = async () => {
@@ -253,19 +286,54 @@ export const CustomerHomePage: React.FC = () => {
                 >
                   {seeding ? 'Seeding Pune Ecosystem...' : 'Seed Pune Demo Stores & Products'}
                 </button>
-              ) : (
+              ) : canAccessMerchantPortal ? (
                 <Link
                   to="/store"
                   className="rounded-xl bg-[#172019] px-5 py-2.5 text-sm font-semibold text-white"
                 >
-                  Register a Merchant Store
+                  Open Merchant Store
                 </Link>
-              )}
+              ) : null}
             </div>
           }
         />
       ) : (
         <>
+          {/* Quick Recent & Active Orders Bar */}
+          {recentOrders.length > 0 && (
+            <section className="rounded-2xl border border-black/8 bg-white p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="font-display text-sm font-extrabold text-[#172019]">
+                  Your Recent &amp; Active Orders
+                </h2>
+                <Link to="/customer/orders" className="text-xs font-bold text-[#16A34A] hover:underline">
+                  View all orders ({recentOrders.length})
+                </Link>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                {recentOrders.slice(0, 3).map((ord) => {
+                  const isActive = !['delivered', 'rejected', 'cancelled'].includes(ord.orderStatus);
+                  return (
+                    <Link
+                      key={ord.orderId}
+                      to={isActive ? `/customer/orders/${ord.orderId}/track` : `/customer/orders/${ord.orderId}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-black/8 bg-[#F8F9F5] p-3 text-xs hover:border-[#16A34A]/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-bold text-[#172019]">{ord.shopName}</p>
+                        <p className="truncate text-[11px] text-neutral-500 capitalize">
+                          #{ord.orderId.slice(-6).toUpperCase()} · {ord.orderStatus.replace(/_/g, ' ')}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono font-bold text-[#16A34A]">
+                        {isActive ? 'Track' : formatCurrency(ord.total)}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           {/* Shop Categories */}
           <section>
             <div className="mb-4 flex items-center justify-between">
@@ -304,11 +372,11 @@ export const CustomerHomePage: React.FC = () => {
               <div>
                 <h2 className="font-display text-xl font-bold text-[#172019]">Nearby Dark Stores</h2>
                 <p className="text-xs text-neutral-500">
-                  Sorted by distance from {selectedLocation.label}
+                  Nearest stores ranked first from {selectedLocation.label} ({nearbyShops.length} open)
                 </p>
               </div>
               <Link to="/customer/shops" className="text-xs font-bold text-[#16A34A] hover:underline">
-                See map & all stores
+                See map &amp; all {nearbyShops.length} stores
               </Link>
             </div>
 
@@ -376,17 +444,49 @@ export const CustomerHomePage: React.FC = () => {
             </div>
           </section>
 
-          {/* Frequently Ordered (for logged-in users with order history) */}
-          {frequentlyOrdered.length > 0 && (
-            <section>
-              <h2 className="mb-4 font-display text-xl font-bold text-[#172019]">
-                Frequently Ordered by You
-              </h2>
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
-                {frequentlyOrdered.map((prod) => (
-                  <ProductCard key={prod.productId} product={prod} shop={shopMap.get(prod.shopId)} />
-                ))}
+          {/* Personalized Order-History Store & Item Recommendations */}
+          {(historyRecommendedShops.length > 0 || frequentlyOrdered.length > 0) && (
+            <section className="space-y-4">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#172019]">
+                  Based on Your Order History
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Stores and everyday essentials you have ordered before
+                </p>
               </div>
+
+              {historyRecommendedShops.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {historyRecommendedShops.map(({ shop, distanceKm }) => (
+                    <Link
+                      key={shop.shopId}
+                      to={`/customer/shops/${shop.shopId}`}
+                      className="flex items-center gap-3 rounded-2xl border border-[#16A34A]/25 bg-white p-3.5 hover:border-[#16A34A]"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#16A34A]/10 text-[#16A34A]">
+                        <Store className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-display text-sm font-bold text-[#172019]">
+                          {shop.name}
+                        </p>
+                        <p className="truncate text-[11px] text-neutral-500">
+                          {shop.area} · {distanceKm.toFixed(1)} km · {estimateDeliveryMins(distanceKm, shop.prepTimeMins)} mins
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+
+              {frequentlyOrdered.length > 0 && (
+                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
+                  {frequentlyOrdered.map((prod) => (
+                    <ProductCard key={prod.productId} product={prod} shop={shopMap.get(prod.shopId)} />
+                  ))}
+                </div>
+              )}
             </section>
           )}
 

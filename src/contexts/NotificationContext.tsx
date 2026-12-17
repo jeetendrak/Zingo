@@ -143,17 +143,44 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
 
   const markAsRead = async (notificationId: string) => {
-    await updateDoc(doc(db, 'notifications', notificationId), { isRead: true });
+    const previous = notifications;
+    setNotifications((prev) =>
+      prev.map((n) => (n.notificationId === notificationId ? { ...n, isRead: true } : n))
+    );
+    try {
+      await updateDoc(doc(db, 'notifications', notificationId), { isRead: true });
+    } catch (err) {
+      setNotifications(previous);
+      showToast(
+        'error',
+        'Could not mark read',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    }
   };
 
   const markAllAsRead = async () => {
     const unread = notifications.filter((n) => !n.isRead);
     if (unread.length === 0) return;
-    const batch = writeBatch(db);
-    for (const n of unread) {
-      batch.update(doc(db, 'notifications', n.notificationId), { isRead: true });
+    const previous = notifications;
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    try {
+      for (let i = 0; i < unread.length; i += 200) {
+        const batch = writeBatch(db);
+        for (const n of unread.slice(i, i + 200)) {
+          batch.update(doc(db, 'notifications', n.notificationId), { isRead: true });
+        }
+        await batch.commit();
+      }
+      showToast('success', 'Notifications updated', 'All notifications marked as read.');
+    } catch (err) {
+      setNotifications(previous);
+      showToast(
+        'error',
+        'Could not mark all read',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
     }
-    await batch.commit();
   };
 
   const markRefillEmailSent = async (alertId: string) => {

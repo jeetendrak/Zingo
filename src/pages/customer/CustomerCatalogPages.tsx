@@ -33,7 +33,9 @@ import {
   type AlternativeProductMatch,
 } from '../../utils/multiMerchant';
 import { formatProductPack } from '../../utils/productUnits';
+import { reverseGeocodeCoords } from '../../utils/locationSearch';
 import { LeafletMap } from '../../components/common/LeafletMap';
+import { LocationSearchBox } from '../../components/common/LocationSearchBox';
 import { ProductImage } from '../../components/common/ProductImage';
 import { AlternativeOffersSection } from '../../components/customer/AlternativeOffersSection';
 import { ProductCard } from '../../components/customer/ProductCard';
@@ -62,24 +64,33 @@ export const CustomerLocationPage: React.FC = () => {
 
   const handleUseBrowserGPS = () => {
     if (!navigator.geolocation) {
-      showToast('error', 'Geolocation unavailable', 'Enter your address or tap on the map instead.');
+      showToast('error', 'Geolocation unavailable', 'Search your PIN/address or tap on the map instead.');
       return;
     }
     setDetecting(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const nextLat = Math.round(pos.coords.latitude * 100000) / 100000;
         const nextLng = Math.round(pos.coords.longitude * 100000) / 100000;
         setLat(nextLat);
         setLng(nextLng);
-        setLabel('Current Location');
-        setAddressText(`GPS Pin (${nextLat.toFixed(4)}, ${nextLng.toFixed(4)})`);
-        setDetecting(false);
-        showToast('success', 'Location updated', 'Coordinates captured from your device.');
+        try {
+          const resolved = await reverseGeocodeCoords(nextLat, nextLng);
+          setLabel(resolved.area || 'Current Location');
+          setAddressText(resolved.street || resolved.displayName);
+          setCity(resolved.city || 'Pune');
+          if (resolved.pincode) setPincode(resolved.pincode);
+        } catch {
+          setLabel('Current Location');
+          setAddressText(`GPS Pin (${nextLat.toFixed(4)}, ${nextLng.toFixed(4)})`);
+        } finally {
+          setDetecting(false);
+          showToast('success', 'Location detected', 'Map pin and locality updated.');
+        }
       },
       () => {
         setDetecting(false);
-        showToast('error', 'Location permission denied', 'Tap anywhere on the map or enter manually.');
+        showToast('error', 'Location permission denied', 'Type your PIN/area or tap anywhere on the map.');
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
@@ -117,6 +128,23 @@ export const CustomerLocationPage: React.FC = () => {
           <Crosshair className="h-4 w-4" />
           {detecting ? 'Detecting...' : 'Use Current GPS'}
         </button>
+      </div>
+
+      <div className="rounded-2xl border border-black/8 bg-white p-4 space-y-2">
+        <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">
+          Search by PIN Code or Address (Auto-Pins Map)
+        </p>
+        <LocationSearchBox
+          onSelect={(loc) => {
+            setLabel(loc.area || loc.street);
+            setAddressText(loc.street || loc.displayName);
+            setCity(loc.city || 'Pune');
+            if (loc.pincode) setPincode(loc.pincode);
+            setLat(loc.lat);
+            setLng(loc.lng);
+            showToast('success', 'Pinned on map', `${loc.area} (${loc.pincode || loc.city})`);
+          }}
+        />
       </div>
 
       <div className="rounded-2xl border border-black/8 bg-white p-4">
@@ -159,9 +187,18 @@ export const CustomerLocationPage: React.FC = () => {
         circles={serviceAreas
           .filter((a) => a.isActive)
           .map((a) => ({ lat: a.centerLat, lng: a.centerLng, radiusMeters: a.radiusKm * 1000 }))}
-        onPickLocation={(newLat, newLng) => {
+        onPickLocation={async (newLat, newLng) => {
           setLat(newLat);
           setLng(newLng);
+          try {
+            const resolved = await reverseGeocodeCoords(newLat, newLng);
+            setLabel(resolved.area);
+            setAddressText(resolved.street || resolved.displayName);
+            setCity(resolved.city);
+            if (resolved.pincode) setPincode(resolved.pincode);
+          } catch {
+            // Keep existing address text
+          }
         }}
         heightClass="h-80"
       />
@@ -225,28 +262,33 @@ export const CustomerLocationPage: React.FC = () => {
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-neutral-500">Latitude</label>
-            <input
-              type="number"
-              step="0.00001"
-              value={lat}
-              onChange={(e) => setLat(Number(e.target.value))}
-              className="w-full rounded-xl border border-black/12 px-3.5 py-2 font-mono text-xs"
-            />
+        <details className="text-xs text-neutral-500">
+          <summary className="cursor-pointer font-semibold hover:text-[#172019]">
+            Fine-tune map coordinates (optional)
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-500">Latitude</label>
+              <input
+                type="number"
+                step="0.00001"
+                value={lat}
+                onChange={(e) => setLat(Number(e.target.value))}
+                className="w-full rounded-xl border border-black/12 px-3.5 py-2 font-mono text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-500">Longitude</label>
+              <input
+                type="number"
+                step="0.00001"
+                value={lng}
+                onChange={(e) => setLng(Number(e.target.value))}
+                className="w-full rounded-xl border border-black/12 px-3.5 py-2 font-mono text-xs"
+              />
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-neutral-500">Longitude</label>
-            <input
-              type="number"
-              step="0.00001"
-              value={lng}
-              onChange={(e) => setLng(Number(e.target.value))}
-              className="w-full rounded-xl border border-black/12 px-3.5 py-2 font-mono text-xs"
-            />
-          </div>
-        </div>
+        </details>
 
         <div className="flex items-center justify-between pt-2">
           <Link to="/customer/addresses" className="text-xs font-semibold text-[#16A34A] hover:underline">
@@ -1089,7 +1131,8 @@ export const CustomerSearchPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') || '';
   const [term, setTerm] = useState(initialQuery);
-  const [debounced, setDebounced] = useState(initialQuery);
+  const [debounced, setDebounced] = useState(initialQuery.trim().toLowerCase());
+  const [selectedShopIds, setSelectedShopIds] = useState<string[]>([]);
   const { merchantGroups, selectedLocation } = useCart();
   const { products, shops, serviceAreas, loading, error, reload } = useCustomerCatalog();
 
@@ -1103,7 +1146,7 @@ export const CustomerSearchPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [term, setSearchParams]);
 
-  const { eligibleProducts, eligibleShopMap: shopMap } = useMemo(
+  const { eligibleShops, eligibleProducts, eligibleShopMap: shopMap } = useMemo(
     () =>
       filterServiceableShopsAndProducts({
         shops,
@@ -1114,8 +1157,8 @@ export const CustomerSearchPage: React.FC = () => {
     [shops, products, selectedLocation, serviceAreas]
   );
 
-  const results = useMemo(() => {
-    if (!debounced) return eligibleProducts.slice(0, 12);
+  const matchedResults = useMemo(() => {
+    if (!debounced) return eligibleProducts;
     return eligibleProducts.filter((p) => {
       const shopName = shopMap.get(p.shopId)?.name.toLowerCase() || '';
       const haystack = [
@@ -1129,6 +1172,30 @@ export const CustomerSearchPage: React.FC = () => {
     });
   }, [debounced, eligibleProducts, shopMap]);
 
+  // Top 5 nearby serviceable shops that carry matching items, ranked closest first
+  const top5MatchingShops = useMemo(() => {
+    const countByShop = new Map<string, number>();
+    for (const p of matchedResults) {
+      countByShop.set(p.shopId, (countByShop.get(p.shopId) || 0) + 1);
+    }
+    return eligibleShops
+      .filter(({ shop }) => countByShop.has(shop.shopId))
+      .slice(0, 5)
+      .map(({ shop, distanceKm }) => ({
+        shop,
+        distanceKm,
+        matchCount: countByShop.get(shop.shopId) || 0,
+      }));
+  }, [matchedResults, eligibleShops]);
+
+  const results = useMemo(() => {
+    const base =
+      selectedShopIds.length > 0
+        ? matchedResults.filter((p) => selectedShopIds.includes(p.shopId))
+        : matchedResults;
+    return debounced ? base : base.slice(0, 16);
+  }, [matchedResults, selectedShopIds, debounced]);
+
   const activeCartShopIds = useMemo(
     () => new Set(merchantGroups.map((g) => g.shopId)),
     [merchantGroups]
@@ -1137,6 +1204,12 @@ export const CustomerSearchPage: React.FC = () => {
     () => results.some((p) => activeCartShopIds.has(p.shopId)),
     [results, activeCartShopIds]
   );
+
+  const toggleShopCheckbox = (shopId: string) => {
+    setSelectedShopIds((prev) =>
+      prev.includes(shopId) ? prev.filter((id) => id !== shopId) : [...prev, shopId]
+    );
+  };
 
   if (loading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
@@ -1158,6 +1231,51 @@ export const CustomerSearchPage: React.FC = () => {
         </div>
       </div>
 
+      {top5MatchingShops.length > 0 && (
+        <section className="rounded-2xl border border-black/8 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[#172019]">
+              Available at Nearby Shops (Top {top5MatchingShops.length} closest — select to filter, separate bills per shop)
+            </p>
+            {selectedShopIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedShopIds([])}
+                className="text-xs font-bold text-[#16A34A] hover:underline"
+              >
+                Show all shops
+              </button>
+            )}
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {top5MatchingShops.map(({ shop, distanceKm, matchCount }) => {
+              const checked = selectedShopIds.includes(shop.shopId);
+              return (
+                <label
+                  key={shop.shopId}
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs transition-colors ${
+                    checked
+                      ? 'border-[#16A34A] bg-[#16A34A]/10 font-bold text-[#172019]'
+                      : 'border-black/10 bg-[#F8F9F5] font-medium text-[#172019] hover:border-[#16A34A]/40'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleShopCheckbox(shop.shopId)}
+                    className="h-3.5 w-3.5 accent-[#16A34A]"
+                  />
+                  <span>{shop.name}</span>
+                  <span className="font-mono text-[11px] text-neutral-500">
+                    {distanceKm.toFixed(1)} km · {matchCount}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {debounced && merchantGroups.length > 0 && results.length > 0 && !hasMatchInActiveCartShop && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
           <strong>"{term.trim()}"</strong> is not currently listed/in stock at{' '}
@@ -1168,8 +1286,8 @@ export const CustomerSearchPage: React.FC = () => {
 
       {results.length === 0 ? (
         <EmptyState
-          title={`No matches for "${term}"`}
-          description="Try searching for another product, category, or store name."
+          title={`No matches${term ? ` for "${term}"` : ''}`}
+          description="Try clearing shop checkboxes or searching for another product, category, or store name."
         />
       ) : (
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
