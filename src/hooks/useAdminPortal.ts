@@ -10,6 +10,8 @@ import { db } from '../lib/firebase';
 import { DEFAULT_PLATFORM_SETTINGS } from '../lib/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import type {
+  AdminInvite,
+  AdminRecord,
   AuditLog,
   Category,
   CategoryRequest,
@@ -41,9 +43,11 @@ function toMillis(ts: unknown): number {
 }
 
 export function useAdminPortal() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isSuperAdmin } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
   const [merchants, setMerchants] = useState<MerchantProfile[]>([]);
   const [partners, setPartners] = useState<DeliveryPartnerProfile[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
@@ -164,14 +168,34 @@ export function useAdminPortal() {
       }),
     ];
 
+    if (isSuperAdmin) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'admins'), limit(50)),
+          (snap) => setAdmins(snap.docs.map((d) => d.data() as AdminRecord)),
+          () => setAdmins([])
+        ),
+        onSnapshot(
+          query(collection(db, 'adminInvites'), limit(50)),
+          (snap) => setAdminInvites(snap.docs.map((d) => d.data() as AdminInvite)),
+          () => setAdminInvites([])
+        )
+      );
+    } else {
+      setAdmins([]);
+      setAdminInvites([]);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [isAdmin]);
+  }, [isAdmin, isSuperAdmin]);
 
   return {
     orders,
     users,
+    admins,
+    adminInvites,
     merchants,
     partners,
     shops,

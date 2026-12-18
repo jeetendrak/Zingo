@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 
-import { resolveRoleHomeRoute } from '../lib/auth';
+import { resolveAuthorizedPortals, resolveRoleHomeRoute } from '../lib/auth';
 import { calculateOrderTotals, DEFAULT_PLATFORM_SETTINGS } from '../lib/firestore';
 import { filterServiceableShopsAndProducts, isShopSubscriptionExpired } from '../utils/locationFilter';
 import { buildProductPackFields, formatProductPack, parseLegacyPackUnit } from '../utils/productUnits';
@@ -18,6 +18,7 @@ import type { Product, Shop } from '../types';
 const root = process.cwd();
 const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
 const draftRules = fs.readFileSync(path.join(root, 'DRAFT_firestore.rules'), 'utf8');
+const storageRules = fs.readFileSync(path.join(root, 'storage.rules'), 'utf8');
 
 describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
   it('keeps DRAFT_firestore.rules synchronized with deployed firestore.rules', () => {
@@ -29,10 +30,15 @@ describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
     expect(rules).toContain('allow read, write: if false;');
   });
 
-  it('locks designated Super Admin bootstrap strictly to verified jeetendrakulkarni1@gmail.com', () => {
+  it('locks designated Super Admin bootstrap strictly to verified jeetendrakulkarni1@gmail.com and blocks primary demotion/deletion', () => {
     expect(rules).toContain("request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com'");
     expect(rules).toContain('request.auth.token.email_verified == true');
-    expect(rules).toMatch(/match \/admins\/\{userId\}[\s\S]*allow update, delete: if false;/);
+    const adminsMatch = rules.match(/match \/admins\/\{userId\}[\s\S]*?match \/adminInvites\//);
+    expect(adminsMatch).not.toBeNull();
+    const block = adminsMatch![0];
+    expect(block).toContain("existing().email.lower() != 'jeetendrakulkarni1@gmail.com'");
+    expect(block).toContain("existing().role != 'super_admin'");
+    expect(block).toContain('isSuperAdmin()');
   });
 
   it('prevents self-escalation of roles on /users, /merchants, and /deliveryPartners', () => {
@@ -44,12 +50,24 @@ describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
     expect(rules).toContain('incoming().totalEarnings == existing().totalEarnings');
   });
 
-  it('locks immutable order line items, totals, and enforces OTP hash + expiry via getAfter', () => {
+  it('locks immutable order line items, totals, and enforces OTP hash + expiry + deliveryProof via getAfter', () => {
     expect(rules).toContain('incoming().items == existing().items');
     expect(rules).toContain('incoming().total == existing().total');
     expect(rules).toContain("hashing.sha256((incoming().submittedOtp + ':' + existing().otpSalt).toUtf8()).toHexString().lower() == existing().otpHash");
     expect(rules).toContain('request.time < existing().expiresAt');
     expect(rules).toContain('getAfter(/databases/$(database)/documents/orderSecrets/$(orderId)).data.used == true');
+    expect(rules).toContain("'deliveryProof' in incoming()");
+    expect(rules).toContain('incoming().deliveryProof.storagePath is string');
+  });
+
+  it('enforces stage PINs in orderStageSecrets and assignment acceptance lifecycle in rules & storage.rules', () => {
+    expect(rules).toContain('match /orderStageSecrets/{orderId}');
+    expect(rules).toContain("incoming().assignmentStatus == 'pending_acceptance'");
+    expect(rules).toContain("incoming().assignmentStatus in ['rejected', 'timed_out']");
+    expect(storageRules).toContain('match /deliveryProofs/{orderId}/{fileName}');
+    expect(storageRules).toContain('request.resource.size <= 5 * 1024 * 1024');
+    expect(storageRules).toContain("request.resource.contentType.matches('image/(jpeg|jpg|png|webp)')");
+    expect(storageRules).toContain('allow update, delete: if false;');
   });
 
   it('keeps orderSecrets unreadable by delivery partners and listable only by admin', () => {
@@ -69,7 +87,7 @@ describe('Firestore Security Rules & Secret Hygiene Invariants', () => {
     expect(rules).toContain('incoming().currentStock < 10');
     expect(rules).toContain('incoming().threshold == 10');
     expect(rules).toContain('resource.data.merchantOwnerId == request.auth.uid');
-    expect(rules).toContain("data.type in ['order', 'delivery', 'promo', 'system', 'low_stock']");
+    expect(rules).toContain("data.type in ['order', 'delivery', 'promo', 'system', 'low_stock', 'alert', 'security']");
   });
 
   it('protects platform settings, merchantSubscriptions, and category authorization in rules', () => {
@@ -138,6 +156,26 @@ describe('Role-Based Home Routing, Location Isolation & Subscription Guards', ()
       })
     ).toBe('/delivery');
     expect(resolveRoleHomeRoute({})).toBe('/customer');
+
+    const multiPortals = resolveAuthorizedPortals({
+      isAdmin: true,
+      isSuperAdmin: true,
+      merchantProfile: {
+        merchantId: 'mrc_1',
+        ownerId: 'u_1',
+        businessName: 'Test Mart',
+        ownerName: 'Owner',
+        email: 'owner@test.com',
+        phone: '9999999999',
+        approvalStatus: 'approved',
+        createdAt: null,
+        updatedAt: null,
+      },
+    });
+    expect(multiPortals.map((p) => p.path)).toEqual(['/admin', '/store', '/customer']);
+
+    const customerOnly = resolveAuthorizedPortals({});
+    expect(customerOnly.map((p) => p.path)).toEqual(['/customer']);
   });
 
   it('isolates Pune vs Bengaluru stores and filters expired merchant trials', () => {

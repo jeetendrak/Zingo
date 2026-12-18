@@ -157,10 +157,34 @@ export function useMerchantPortal() {
     [shops, selectedShopId]
   );
 
-  const shopProducts = useMemo(
-    () => (activeShop ? products.filter((p) => p.shopId === activeShop.shopId) : products),
-    [products, activeShop]
-  );
+  const [shopScopedProducts, setShopScopedProducts] = useState<Product[]>([]);
+
+  useEffect(() => {
+    if (!activeShop?.shopId) {
+      setShopScopedProducts([]);
+      return;
+    }
+    return onSnapshot(
+      query(collection(db, 'products'), where('shopId', '==', activeShop.shopId)),
+      (snap) => {
+        setShopScopedProducts(snap.docs.map((d) => d.data() as Product));
+      },
+      () => setShopScopedProducts([])
+    );
+  }, [activeShop?.shopId]);
+
+  const shopProducts = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) {
+      if (!activeShop || p.shopId === activeShop.shopId) {
+        map.set(p.productId, p);
+      }
+    }
+    for (const p of shopScopedProducts) {
+      map.set(p.productId, p);
+    }
+    return Array.from(map.values());
+  }, [products, shopScopedProducts, activeShop]);
 
   const shopOrders = useMemo(
     () => (activeShop && shops.length > 1 ? orders.filter((o) => o.shopId === activeShop.shopId) : orders),

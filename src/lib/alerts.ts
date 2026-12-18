@@ -115,8 +115,12 @@ export async function createAppNotification(params: {
   relatedOrderId?: string;
   relatedProductId?: string;
   alertId?: string;
+  dedupeKey?: string;
 }): Promise<string> {
-  const notificationId = createAlertId('ntf');
+  const safeDedupe = params.dedupeKey
+    ? params.dedupeKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 90)
+    : '';
+  const notificationId = safeDedupe ? `ntf_${safeDedupe}` : createAlertId('ntf');
   const payload: Record<string, unknown> = {
     notificationId,
     userId: params.userId,
@@ -129,9 +133,45 @@ export async function createAppNotification(params: {
   if (params.relatedOrderId) payload.relatedOrderId = params.relatedOrderId;
   if (params.relatedProductId) payload.relatedProductId = params.relatedProductId;
   if (params.alertId) payload.alertId = params.alertId;
+  if (params.dedupeKey) payload.dedupeKey = params.dedupeKey.slice(0, 120);
 
-  await setDoc(doc(db, 'notifications', notificationId), payload);
+  try {
+    await setDoc(doc(db, 'notifications', notificationId), payload);
+  } catch (err) {
+    // Deterministic dedupeKey notifications may already exist when triggered concurrently
+    if (!params.dedupeKey) {
+      throw err;
+    }
+  }
   return notificationId;
+}
+
+export async function notifyActiveAdmins(params: {
+  title: string;
+  message: string;
+  type?: 'alert' | 'security' | 'order' | 'system';
+  relatedOrderId?: string;
+  dedupeKey?: string;
+}): Promise<void> {
+  try {
+    const adminsSnap = await getDocs(query(collection(db, 'admins'), limit(20)));
+    const adminUids = adminsSnap.docs
+      .filter((d) => d.data()?.status !== 'suspended')
+      .map((d) => d.id);
+
+    for (const uid of adminUids) {
+      await createAppNotification({
+        userId: uid,
+        title: params.title,
+        message: params.message,
+        type: params.type || 'alert',
+        relatedOrderId: params.relatedOrderId,
+        dedupeKey: params.dedupeKey ? `${params.dedupeKey}_${uid.slice(0, 12)}` : undefined,
+      }).catch(() => undefined);
+    }
+  } catch {
+    // Non-admin callers that cannot list admins skip silently
+  }
 }
 
 async function dispatchWebhookEmailIfConfigured(alert: {

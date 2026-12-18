@@ -1,6 +1,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 export enum OperationType {
@@ -50,6 +51,7 @@ export const app: FirebaseApp = getApps().length > 0 ? getApps()[0] : initialize
 
 export const auth: Auth = getAuth(app);
 export const db: Firestore = getFirestore(app, firestoreDatabaseId);
+export const storage: FirebaseStorage = getStorage(app);
 
 export function handleFirestoreError(
   error: unknown,

@@ -1,35 +1,49 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bike,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   CreditCard,
+  KeyRound,
+  MapPin,
   Package,
+  RefreshCw,
   ShieldCheck,
   Truck,
+  Upload,
   XCircle,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import {
+  assignPartnerManuallyTransaction,
   assignSelfDeliveryStaff,
   createId,
+  regeneratePickupPin,
   updateMerchantOrderStatus,
   updateSelfDeliveryStatus,
+  uploadDeliveryProofPhoto,
+  verifyMerchantConfirmPinTransaction,
   verifyOtpAndCompleteSelfDelivery,
 } from '../../lib/firestore';
 import { formatProductPack } from '../../utils/productUnits';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatCurrency, formatDateTime } from '../../utils/geo';
+import { formatCurrency, formatDateTime, haversineDistanceKm } from '../../utils/geo';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { OrderTimeline } from '../../components/common/OrderTimeline';
 import { EmptyState } from '../../components/common/StateViews';
 import type {
+  DeliveryPartnerProfile,
+  DeliveryProof,
   MerchantProfile,
   MerchantSubscription,
   Order,
+  OrderStageSecret,
   PlatformSettings,
   Product,
   Shop,
@@ -99,6 +113,14 @@ export const MerchantOrdersPage: React.FC<{ orders: Order[] }> = ({ orders }) =>
                       ? 'Store Self Delivery'
                       : 'ZINGO Rider'}
                   </span>
+                  {order.assignmentStatus && order.assignmentStatus !== 'unassigned' && (
+                    <>
+                      <span>·</span>
+                      <span className="capitalize text-amber-700 font-semibold">
+                        {order.assignmentStatus.replace(/_/g, ' ')}
+                      </span>
+                    </>
+                  )}
                   <span>·</span>
                   <span
                     className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
@@ -156,21 +178,94 @@ export const MerchantOrderDetailsPage: React.FC<{
   const [showReject, setShowReject] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Store Self Delivery (Option A) controls
+  // Stage secrets (Pickup PIN & optional Confirm PIN)
+  const [stageSecret, setStageSecret] = useState<OrderStageSecret | null>(null);
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [regenBusy, setRegenBusy] = useState(false);
+
+  // Option B: Find & Manually Assign Delivery Partner
+  const [findPartnersOpen, setFindPartnersOpen] = useState(false);
+  const [onlineOnly, setOnlineOnly] = useState(true);
+  const [approvedPartners, setApprovedPartners] = useState<DeliveryPartnerProfile[]>([]);
+  const [loadingPartners, setLoadingPartners] = useState(false);
+  const [assignCandidate, setAssignCandidate] = useState<DeliveryPartnerProfile | null>(null);
+
+  // Store Self Delivery (Option A) controls + Mandatory Photo Proof
   const [staffName, setStaffName] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
   const [otpInput, setOtpInput] = useState('');
+  const [selfProof, setSelfProof] = useState<DeliveryProof | null>(null);
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [proofError, setProofError] = useState('');
 
   const order = orders.find((o) => o.orderId === orderId);
+
+  useEffect(() => {
+    if (!order?.orderId) {
+      setStageSecret(null);
+      return;
+    }
+    return onSnapshot(
+      doc(db, 'orderStageSecrets', order.orderId),
+      (snap) => setStageSecret(snap.exists() ? (snap.data() as OrderStageSecret) : null),
+      () => setStageSecret(null)
+    );
+  }, [order?.orderId]);
+
+  useEffect(() => {
+    setSelfProof(order?.deliveryProof || null);
+    setProofError('');
+  }, [order?.orderId]);
+
+  const isSelfDeliveryOrder = order
+    ? order.deliveryMode === 'store_self_delivery' ||
+      (!order.deliveryMode && shop?.deliveryMode === 'store_self_delivery')
+    : false;
+
+  const canFindPartner = Boolean(
+    order &&
+      !isSelfDeliveryOrder &&
+      (order.orderStatus === 'ready_for_pickup' ||
+        (order.orderStatus === 'assigned' && !order.pickupVerified))
+  );
+
+  useEffect(() => {
+    if (!findPartnersOpen || !canFindPartner) return;
+    setLoadingPartners(true);
+    return onSnapshot(
+      query(collection(db, 'deliveryPartners'), where('approvalStatus', '==', 'approved')),
+      (snap) => {
+        setApprovedPartners(snap.docs.map((d) => d.data() as DeliveryPartnerProfile));
+        setLoadingPartners(false);
+      },
+      () => setLoadingPartners(false)
+    );
+  }, [findPartnersOpen, canFindPartner]);
+
+  const rankedPartners = useMemo(() => {
+    if (!order) return [];
+    const baseLat = shop?.lat ?? order.shopLat ?? 18.5362;
+    const baseLng = shop?.lng ?? order.shopLng ?? 73.7927;
+    return approvedPartners
+      .filter((p) => !onlineOnly || p.isOnline)
+      .map((p) => ({
+        partner: p,
+        distanceKm:
+          typeof p.currentLat === 'number' && typeof p.currentLng === 'number'
+            ? haversineDistanceKm(baseLat, baseLng, p.currentLat, p.currentLng)
+            : null,
+      }))
+      .sort((a, b) => {
+        if (a.partner.isOnline !== b.partner.isOnline) return a.partner.isOnline ? -1 : 1;
+        return (a.distanceKm ?? 999) - (b.distanceKm ?? 999);
+      });
+  }, [approvedPartners, onlineOnly, shop?.lat, shop?.lng, order]);
 
   if (!order) {
     return <EmptyState title="Order not found" description="Unable to find this store order." />;
   }
 
   const allPacked = order.items.every((item) => packedItems[item.productId]);
-  const isSelfDeliveryOrder =
-    order.deliveryMode === 'store_self_delivery' ||
-    (!order.deliveryMode && shop?.deliveryMode === 'store_self_delivery');
 
   const handleStatus = async (
     next: 'accepted' | 'rejected' | 'preparing' | 'ready_for_pickup',
@@ -192,6 +287,51 @@ export const MerchantOrderDetailsPage: React.FC<{
     }
   };
 
+  const handleVerifyConfirmPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await verifyMerchantConfirmPinTransaction(order, confirmPinInput);
+      setConfirmPinInput('');
+      showToast('success', 'Order confirmation PIN verified');
+    } catch (err) {
+      showToast('error', 'PIN check failed', err instanceof Error ? err.message : 'Incorrect PIN.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegenPickupPin = async () => {
+    setRegenBusy(true);
+    try {
+      const next = await regeneratePickupPin(order);
+      showToast('success', 'Pickup PIN regenerated', `New Pickup PIN: ${next}`);
+    } catch (err) {
+      showToast('error', 'Regeneration failed', err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      setRegenBusy(false);
+    }
+  };
+
+  const handleConfirmManualAssign = async () => {
+    if (!assignCandidate) return;
+    setBusy(true);
+    try {
+      await assignPartnerManuallyTransaction(order, assignCandidate);
+      showToast(
+        'success',
+        'Partner assigned',
+        `Sent delivery request to ${assignCandidate.fullName}. Waiting for acceptance.`
+      );
+      setAssignCandidate(null);
+      setFindPartnersOpen(false);
+    } catch (err) {
+      showToast('error', 'Assignment failed', err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleAssignSelfStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!staffName.trim() || !staffPhone.trim()) {
@@ -201,7 +341,7 @@ export const MerchantOrderDetailsPage: React.FC<{
     setBusy(true);
     try {
       await assignSelfDeliveryStaff(order, staffName.trim(), staffPhone.trim());
-      showToast('success', 'Store runner assigned', `${staffName.trim()} is marked Out for Delivery.`);
+      showToast('success', 'Store runner assigned', `${staffName.trim()} assigned.`);
     } catch (err) {
       showToast('error', 'Assignment failed', err instanceof Error ? err.message : 'Try again.');
     } finally {
@@ -209,16 +349,42 @@ export const MerchantOrderDetailsPage: React.FC<{
     }
   };
 
+  const handleSelfProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setProofError('');
+    setUploadingProof(true);
+    try {
+      const uploaded = await uploadDeliveryProofPhoto(order, file);
+      setSelfProof(uploaded);
+      showToast('success', 'Proof photo uploaded', 'Now enter the customer 4-digit OTP.');
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Failed to upload photo proof to Firebase Storage.';
+      setProofError(msg);
+      showToast('error', 'Upload failed', msg);
+    } finally {
+      setUploadingProof(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSelfOtpComplete = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selfProof?.downloadUrl || !selfProof?.storagePath) {
+      showToast('error', 'Photo proof required', 'Upload a delivery photo proof before completing delivery.');
+      return;
+    }
     if (otpInput.trim().length !== 4) {
       showToast('error', 'Invalid OTP', 'Enter the 4-digit OTP shown on the customer order screen.');
       return;
     }
     setBusy(true);
     try {
-      await verifyOtpAndCompleteSelfDelivery(order, otpInput.trim());
-      showToast('success', 'Order Delivered!', `COD ${formatCurrency(order.total)} confirmed via OTP.`);
+      await verifyOtpAndCompleteSelfDelivery(order, otpInput.trim(), selfProof);
+      showToast('success', 'Order Delivered!', `Delivery proof & OTP confirmed.`);
     } catch (err) {
       showToast('error', 'OTP verification failed', err instanceof Error ? err.message : 'Check OTP.');
     } finally {
@@ -349,6 +515,31 @@ export const MerchantOrderDetailsPage: React.FC<{
           )}
         </div>
 
+        {/* Optional Stage A Confirm Order PIN */}
+        {order.orderStatus === 'accepted' && !order.confirmVerified && stageSecret?.confirmPin && (
+          <form onSubmit={handleVerifyConfirmPin} className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-black/10 bg-[#F8F9F5] p-3.5 text-xs">
+            <span className="font-semibold text-[#172019]">
+              Optional Confirmation PIN ({stageSecret.confirmPin}):
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={confirmPinInput}
+              onChange={(e) => setConfirmPinInput(e.target.value.replace(/[^0-9]/g, ''))}
+              placeholder="PIN"
+              className="w-24 rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-center font-mono font-bold"
+            />
+            <button
+              type="submit"
+              disabled={busy || confirmPinInput.length !== 4}
+              className="rounded-lg bg-[#172019] px-3 py-1.5 font-bold text-white disabled:opacity-50"
+            >
+              Verify Confirm PIN
+            </button>
+          </form>
+        )}
+
         {showReject && (
           <div className="mt-4 rounded-xl border border-red-200 bg-red-50/70 p-4 space-y-3">
             <label className="block text-xs font-bold text-red-800">Rejection Reason</label>
@@ -389,7 +580,7 @@ export const MerchantOrderDetailsPage: React.FC<{
           </div>
 
           <p className="text-xs text-neutral-600">
-            This order is isolated from the external ZINGO delivery partner queue. Assign your store delivery staff and confirm customer OTP upon doorstep handover.
+            This order is isolated from the external ZINGO delivery partner queue. Assign your store delivery staff, upload photo proof at handover, and confirm the customer&apos;s 4-digit OTP.
           </p>
 
           {order.selfDeliveryStaffName && (
@@ -423,9 +614,20 @@ export const MerchantOrderDetailsPage: React.FC<{
                 disabled={busy}
                 className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
               >
-                {busy ? 'Dispatching...' : 'Assign & Mark Out for Delivery'}
+                {busy ? 'Dispatching...' : 'Assign Store Runner'}
               </button>
             </form>
+          )}
+
+          {order.orderStatus === 'assigned' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => updateSelfDeliveryStatus(order, 'picked_up')}
+              className="rounded-xl bg-[#FFD600] px-5 py-2.5 text-xs font-bold text-[#172019]"
+            >
+              Mark Dispatched from Store
+            </button>
           )}
 
           {order.orderStatus === 'picked_up' && (
@@ -440,54 +642,255 @@ export const MerchantOrderDetailsPage: React.FC<{
           )}
 
           {['picked_up', 'out_for_delivery'].includes(order.orderStatus) && (
-            <form onSubmit={handleSelfOtpComplete} className="flex flex-col gap-3 rounded-xl border-2 border-[#16A34A] bg-[#16A34A]/5 p-4 sm:flex-row">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={4}
-                value={otpInput}
-                onChange={(e) => setOtpInput(e.target.value.replace(/[^0-9]/g, ''))}
-                placeholder="Customer 4-digit OTP"
-                className="flex-1 rounded-xl border border-black/15 bg-white px-4 py-2.5 text-center font-mono text-lg font-bold tracking-[0.25em]"
-              />
-              <button
-                type="submit"
-                disabled={busy || otpInput.length !== 4}
-                className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
-              >
-                {busy ? 'Verifying...' : `Verify OTP & Complete (${formatCurrency(order.total)} COD)`}
-              </button>
+            <form onSubmit={handleSelfOtpComplete} className="space-y-4 rounded-xl border-2 border-[#16A34A] bg-[#16A34A]/5 p-4">
+              <div className="space-y-2 rounded-xl border border-black/10 bg-white p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#172019]">
+                    <Camera className="h-4 w-4 text-[#16A34A]" />
+                    Mandatory Delivery Photo Proof
+                  </span>
+                  {selfProof?.downloadUrl && <span className="font-bold text-[#16A34A]">Uploaded ✓</span>}
+                </div>
+                {selfProof?.downloadUrl && (
+                  <img
+                    src={selfProof.downloadUrl}
+                    alt="Self-delivery proof"
+                    className="h-20 w-20 rounded-xl border border-black/10 object-cover"
+                  />
+                )}
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-black/15 px-3.5 py-2 text-xs font-bold text-[#172019] hover:bg-neutral-50">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{uploadingProof ? 'Uploading...' : selfProof ? 'Replace Photo Proof' : 'Upload Delivery Photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={uploadingProof}
+                    onChange={handleSelfProofUpload}
+                    className="sr-only"
+                  />
+                </label>
+                {proofError && <p className="text-xs font-semibold text-red-600">{proofError}</p>}
+              </div>
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="Customer 4-digit OTP"
+                  className="flex-1 rounded-xl border border-black/15 bg-white px-4 py-2.5 text-center font-mono text-lg font-bold tracking-[0.25em]"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || uploadingProof || !selfProof?.downloadUrl || otpInput.length !== 4}
+                  className="rounded-xl bg-[#16A34A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+                >
+                  {busy ? 'Verifying...' : `Verify OTP & Complete (${formatCurrency(order.total)})`}
+                </button>
+              </div>
             </form>
           )}
         </div>
       ) : (
-        <div className="rounded-2xl border border-black/8 bg-white p-6">
-          <div className="flex items-center gap-2 font-display text-base font-bold text-[#172019]">
-            <Bike className="h-5 w-5 text-[#16A34A]" />
-            <h2>Dispatch & Rider Handover (Option B)</h2>
+        <div className="rounded-2xl border border-black/8 bg-white p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 font-display text-base font-bold text-[#172019]">
+              <Bike className="h-5 w-5 text-[#16A34A]" />
+              <h2>Dispatch &amp; Manual Delivery Partner Assignment (Option B)</h2>
+            </div>
+
+            {canFindPartner && (
+              <button
+                type="button"
+                onClick={() => setFindPartnersOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFD600] px-4 py-2 text-xs font-bold text-[#172019] hover:bg-[#f2cb00]"
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                {findPartnersOpen
+                  ? 'Hide Nearby Partners'
+                  : order.deliveryPartnerId
+                  ? 'Reassign Delivery Partner'
+                  : 'Find Delivery Partner'}
+              </button>
+            )}
           </div>
+
+          {/* Partner Pickup PIN Box (visible to Merchant & Admin only) */}
+          {stageSecret && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#FFD600] bg-[#FFD600]/15 p-4">
+              <div className="flex items-center gap-3">
+                <KeyRound className="h-5 w-5 text-[#172019]" />
+                <div>
+                  <p className="text-xs font-bold text-[#172019]">
+                    Partner Pickup PIN (Share ONLY when rider arrives at counter)
+                  </p>
+                  <p className="text-[11px] text-neutral-700">
+                    {stageSecret.pickupUsed
+                      ? 'Pickup verified by partner ✓'
+                      : `Attempts used: ${stageSecret.pickupAttempts}/${stageSecret.maxAttempts}`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-2xl font-extrabold tracking-[0.2em] text-[#172019]">
+                  {stageSecret.pickupPin}
+                </span>
+                {!stageSecret.pickupUsed && !order.pickupVerified && (
+                  <button
+                    type="button"
+                    disabled={regenBusy}
+                    onClick={handleRegenPickupPin}
+                    className="inline-flex items-center gap-1 rounded-lg border border-black/15 bg-white px-3 py-1.5 text-[11px] font-bold text-[#172019] hover:bg-neutral-50 disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Regenerate PIN
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {order.deliveryPartnerName ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#F8F9F5] p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[#F8F9F5] p-4 text-sm">
               <div>
-                <p className="font-bold text-[#172019]">Assigned Partner: {order.deliveryPartnerName}</p>
-                <p className="text-xs text-neutral-500">
-                  Hand over sealed bags and confirm pickup. Rider collects COD {formatCurrency(order.total)} at customer door with 4-digit OTP.
+                <p className="font-bold text-[#172019]">
+                  Assigned Partner: {order.deliveryPartnerName}
+                </p>
+                <p className="text-xs text-neutral-500 capitalize">
+                  Assignment status:{' '}
+                  <strong>{(order.assignmentStatus || 'accepted').replace(/_/g, ' ')}</strong> · Hand
+                  over sealed bags after verifying Pickup PIN {stageSecret?.pickupPin || ''}.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 text-xs font-bold text-[#16A34A]">
                 <ShieldCheck className="h-4 w-4" />
-                Verified Dispatch
+                {order.pickupVerified ? 'Picked Up ✓' : order.assignmentStatus === 'pending_acceptance' ? 'Awaiting Accept' : 'Confirmed'}
               </span>
             </div>
           ) : (
-            <p className="mt-2 text-xs text-neutral-600">
+            <p className="text-xs text-neutral-600">
               {order.orderStatus === 'ready_for_pickup'
-                ? 'Order is live in the ZINGO Delivery Partner queue. Waiting for an online rider to claim pickup.'
-                : 'Mark order Ready for Pickup when packing is complete to broadcast it to nearby ZINGO riders.'}
+                ? 'Order is open in the ZINGO Delivery Partner pool, or click "Find Delivery Partner" to manually assign a nearby approved rider.'
+                : 'Mark order Ready for Pickup when packing is complete to assign or broadcast to ZINGO riders.'}
             </p>
+          )}
+
+          {findPartnersOpen && canFindPartner && (
+            <div className="rounded-xl border border-black/10 bg-[#F8F9F5] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#172019]">
+                  Nearby Approved Delivery Partners ({rankedPartners.length})
+                </p>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700">
+                  <input
+                    type="checkbox"
+                    checked={onlineOnly}
+                    onChange={(e) => setOnlineOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#16A34A]"
+                  />
+                  Online partners only
+                </label>
+              </div>
+
+              {loadingPartners ? (
+                <p className="text-xs text-neutral-500">Scanning nearby fleet...</p>
+              ) : rankedPartners.length === 0 ? (
+                <p className="text-xs text-neutral-500">
+                  No approved {onlineOnly ? 'online ' : ''}delivery partners found right now. Toggle filter or wait for open pool claim.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {rankedPartners.map(({ partner: p, distanceKm }) => (
+                    <div
+                      key={p.partnerId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/8 bg-white p-3.5 text-xs"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-[#172019]">{p.fullName}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                              p.isOnline ? 'bg-[#16A34A]/10 text-[#16A34A]' : 'bg-neutral-100 text-neutral-500'
+                            }`}
+                          >
+                            {p.isOnline ? 'Online' : 'Offline'}
+                          </span>
+                          {p.isSimulatedLocation && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Simulated Demo GPS
+                            </span>
+                          )}
+                          {p.activeAssignmentId && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              Busy on trip
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-neutral-500">
+                          {p.zoneName || p.city || 'Pune'} · {p.vehicleType} ({p.vehicleNumber})
+                          {distanceKm !== null ? ` · ~${distanceKm} km away` : ''}
+                          {p.lastLocationUpdatedAt ? ` · GPS ${formatDateTime(p.lastLocationUpdatedAt)}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || order.deliveryPartnerId === p.partnerId}
+                        onClick={() => setAssignCandidate(p)}
+                        className="rounded-lg bg-[#16A34A] px-3.5 py-2 font-bold text-white hover:bg-[#15803D] disabled:opacity-50"
+                      >
+                        {order.deliveryPartnerId === p.partnerId ? 'Assigned' : 'Assign Partner'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}
+
+      {/* Delivery Photo Proof & Complete Timeline */}
+      {order.deliveryProof?.downloadUrl && (
+        <div className="rounded-2xl border border-[#16A34A]/25 bg-white p-5">
+          <h2 className="font-display text-sm font-bold text-[#16A34A]">
+            Verified Delivery Photo Proof
+          </h2>
+          <div className="mt-3 flex flex-wrap items-center gap-4">
+            <img
+              src={order.deliveryProof.downloadUrl}
+              alt={`Delivery proof for #${order.orderId.slice(-6)}`}
+              className="h-28 w-28 rounded-xl border border-black/10 object-cover"
+            />
+            <div className="text-xs text-neutral-600 space-y-1">
+              <p><strong>Uploaded:</strong> {formatDateTime(order.deliveryProof.uploadedAt)}</p>
+              <p><strong>File:</strong> {order.deliveryProof.fileName}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-black/8 bg-white p-6">
+        <h2 className="mb-3 font-display text-base font-bold text-[#172019]">
+          Order Lifecycle Timeline
+        </h2>
+        <OrderTimeline order={order} />
+      </div>
+
+      <ConfirmModal
+        open={Boolean(assignCandidate)}
+        title={order.deliveryPartnerId ? 'Reassign Delivery Partner?' : 'Assign Delivery Partner?'}
+        description={
+          assignCandidate
+            ? `Send manual delivery assignment for #${order.orderId.slice(-6).toUpperCase()} to ${assignCandidate.fullName}? Partner must accept within 10 minutes.`
+            : ''
+        }
+        confirmLabel="Confirm Assignment"
+        loading={busy}
+        onConfirm={handleConfirmManualAssign}
+        onCancel={() => setAssignCandidate(null)}
+      />
     </div>
   );
 };

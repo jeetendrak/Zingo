@@ -37,7 +37,6 @@ export function useDeliveryPortal() {
       query(collection(db, 'deliveryPartners'), where('ownerId', '==', user.uid)),
       (snap) => {
         const list = snap.docs.map((d) => d.data() as DeliveryPartnerProfile);
-        // Prefer exact UID match if multiple exist (e.g., admin + demo)
         const exact = list.find((p) => p.partnerId === user.uid) || list[0] || null;
         setPartner(exact);
         setLoading(false);
@@ -91,7 +90,7 @@ export function useDeliveryPortal() {
         setReadyOrders(
           snap.docs
             .map((d) => d.data() as Order)
-            .filter((o) => o.deliveryMode !== 'store_self_delivery')
+            .filter((o) => o.deliveryMode !== 'store_self_delivery' && !o.deliveryPartnerId)
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
         );
       },
@@ -99,25 +98,54 @@ export function useDeliveryPortal() {
     );
   }, [user, canClaimOrders]);
 
-  const activeOrder = useMemo(
+  const pendingAssignments = useMemo(
     () =>
-      myOrders.find((o) =>
-        ['assigned', 'picked_up', 'out_for_delivery'].includes(o.orderStatus)
-      ) || null,
+      myOrders.filter(
+        (o) => o.orderStatus === 'assigned' && o.assignmentStatus === 'pending_acceptance'
+      ),
     [myOrders]
   );
 
-  const activeAssignment = useMemo(
+  const activeOrders = useMemo(
     () =>
-      activeOrder
-        ? assignments.find((a) => a.orderId === activeOrder.orderId) || null
-        : null,
-    [activeOrder, assignments]
+      myOrders.filter(
+        (o) =>
+          ['assigned', 'picked_up', 'out_for_delivery'].includes(o.orderStatus) &&
+          o.assignmentStatus !== 'pending_acceptance'
+      ),
+    [myOrders]
   );
+
+  const activeOrder = useMemo(
+    () => activeOrders[0] || pendingAssignments[0] || null,
+    [activeOrders, pendingAssignments]
+  );
+
+  const activeAssignment = useMemo(() => {
+    if (!activeOrder) return null;
+    if (activeOrder.activeAssignmentId) {
+      const exact = assignments.find((a) => a.assignmentId === activeOrder.activeAssignmentId);
+      if (exact) return exact;
+    }
+    return (
+      assignments.find(
+        (a) =>
+          a.orderId === activeOrder.orderId &&
+          !['reassigned', 'cancelled'].includes(a.status)
+      ) ||
+      assignments.find((a) => a.orderId === activeOrder.orderId) ||
+      null
+    );
+  }, [activeOrder, assignments]);
 
   const completedAssignments = useMemo(
     () => assignments.filter((a) => a.status === 'delivered'),
     [assignments]
+  );
+
+  const completedOrders = useMemo(
+    () => myOrders.filter((o) => o.orderStatus === 'delivered'),
+    [myOrders]
   );
 
   // Throttled live location sync ONLY when approved and online
@@ -137,6 +165,7 @@ export function useDeliveryPortal() {
         updateDoc(doc(db, 'deliveryPartners', partner.partnerId), {
           currentLat: lat,
           currentLng: lng,
+          lastLocationUpdatedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }).catch(() => {});
 
@@ -161,7 +190,10 @@ export function useDeliveryPortal() {
     partner,
     readyOrders,
     myOrders,
+    pendingAssignments,
+    activeOrders,
     assignments,
+    completedOrders,
     completedAssignments,
     activeOrder,
     activeAssignment,

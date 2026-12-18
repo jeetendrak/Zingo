@@ -9,7 +9,7 @@ import { CartProvider } from './contexts/CartContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AlertsCenterPage, NotificationDrawer } from './components/common/NotificationCenter';
-import { PortalLandingPage } from './pages/PortalLandingPage';
+import { PortalLandingPage, RoleSelectorPage } from './pages/PortalLandingPage';
 
 // Customer Portal
 import { CustomerLayout } from './layouts/CustomerLayout';
@@ -44,6 +44,7 @@ import { MerchantLayout } from './layouts/MerchantLayout';
 import {
   MerchantCataloguePage,
   MerchantDashboardPage,
+  MerchantOnboardingOrApproval,
   MerchantProductFormPage,
   MerchantStoreProfilePage,
 } from './pages/merchant/MerchantPages';
@@ -62,6 +63,7 @@ import {
   DeliveryActivePage,
   DeliveryDashboardPage,
   DeliveryEarningsHistoryPage,
+  DeliveryOnboardingOrApproval,
   DeliveryProfilePage,
   DeliveryRequestsPage,
 } from './pages/delivery/DeliveryPages';
@@ -94,6 +96,13 @@ import {
   AdminPaymentSettingsPage,
   AdminSettlementsPage,
 } from './pages/admin/AdminEnhancementPages';
+import {
+  AdminAdminsManagementPage,
+  AdminDeliveryPartnerOpsPage,
+  AdminRolesPermissionsPage,
+  AdminSecurityControlPage,
+  AdminUserManagementPage,
+} from './pages/admin/AdminCornerPages';
 
 const CustomerPortalRoutes: React.FC = () => (
   <CustomerLayout>
@@ -320,10 +329,52 @@ const MerchantPortalRoutes: React.FC<{ basePath?: '/merchant' | '/store' }> = ({
   );
 };
 
+const MerchantOnboardingRoute: React.FC = () => {
+  const { merchant, activeShop, subscriptions, platformSettings } = useMerchantPortal();
+  return (
+    <div className="min-h-screen bg-[#F8F9F5] p-4 py-8 sm:p-8">
+      <div className="mx-auto mb-6 flex max-w-2xl items-center justify-between">
+        <Link to="/customer" className="text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+          ← Back to Customer Store
+        </Link>
+        <Link to="/select-role" className="text-xs font-semibold text-[#16A34A]">
+          Switch Workspace
+        </Link>
+      </div>
+      <MerchantOnboardingOrApproval
+        merchant={merchant}
+        shop={activeShop}
+        subscriptions={subscriptions}
+        platformSettings={platformSettings}
+      />
+    </div>
+  );
+};
+
+const DeliveryOnboardingRoute: React.FC = () => {
+  const { partner } = useDeliveryPortal();
+  return (
+    <div className="min-h-screen bg-[#F8F9F5] p-4 py-8 sm:p-8">
+      <div className="mx-auto mb-6 flex max-w-xl items-center justify-between">
+        <Link to="/customer" className="text-xs font-semibold text-neutral-600 hover:text-[#172019]">
+          ← Back to Customer Store
+        </Link>
+        <Link to="/select-role" className="text-xs font-semibold text-[#16A34A]">
+          Switch Workspace
+        </Link>
+      </div>
+      <DeliveryOnboardingOrApproval partner={partner} />
+    </div>
+  );
+};
+
 const DeliveryPortalRoutes: React.FC = () => {
   const {
     partner,
     readyOrders,
+    pendingAssignments,
+    assignments,
+    completedOrders,
     completedAssignments,
     activeOrder,
     activeAssignment,
@@ -332,7 +383,12 @@ const DeliveryPortalRoutes: React.FC = () => {
   } = useDeliveryPortal();
 
   return (
-    <DeliveryLayout partner={partner} readyCount={readyOrders.length} activeOrder={activeOrder}>
+    <DeliveryLayout
+      partner={partner}
+      readyCount={readyOrders.length}
+      assignedCount={pendingAssignments.length}
+      activeOrder={activeOrder}
+    >
       <Routes>
         <Route
           index
@@ -340,6 +396,7 @@ const DeliveryPortalRoutes: React.FC = () => {
             <DeliveryDashboardPage
               partner={partner}
               readyOrders={readyOrders}
+              pendingAssignments={pendingAssignments}
               activeOrder={activeOrder}
               completedAssignments={completedAssignments}
               settings={settings}
@@ -353,6 +410,8 @@ const DeliveryPortalRoutes: React.FC = () => {
             <DeliveryRequestsPage
               partner={partner}
               readyOrders={readyOrders}
+              pendingAssignments={pendingAssignments}
+              assignments={assignments}
               activeOrder={activeOrder}
               settings={settings}
             />
@@ -370,7 +429,12 @@ const DeliveryPortalRoutes: React.FC = () => {
         />
         <Route
           path="earnings"
-          element={<DeliveryEarningsHistoryPage completedAssignments={completedAssignments} />}
+          element={
+            <DeliveryEarningsHistoryPage
+              completedAssignments={completedAssignments}
+              completedOrders={completedOrders}
+            />
+          }
         />
         <Route path="profile" element={<DeliveryProfilePage partner={partner} />} />
         <Route path="*" element={<Navigate to="/delivery" replace />} />
@@ -383,6 +447,8 @@ const AdminPortalRoutes: React.FC = () => {
   const {
     orders,
     users,
+    admins,
+    adminInvites,
     merchants,
     partners,
     shops,
@@ -391,6 +457,7 @@ const AdminPortalRoutes: React.FC = () => {
     products,
     coupons,
     serviceAreas,
+    assignments,
     merchantSubscriptions,
     financialLedger,
     auditLogs,
@@ -425,97 +492,229 @@ const AdminPortalRoutes: React.FC = () => {
         />
         <Route
           path="orders"
-          element={<AdminOrdersPage orders={orders} partners={partners} settings={settings} />}
+          element={
+            <ProtectedRoute requiredPermission="order_monitoring">
+              <AdminOrdersPage orders={orders} partners={partners} settings={settings} />
+            </ProtectedRoute>
+          }
         />
-        <Route path="customers" element={<AdminCustomersPage users={users} />} />
+        <Route
+          path="customers"
+          element={
+            <ProtectedRoute requiredPermission="user_management">
+              <AdminCustomersPage users={users} />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="user-management"
+          element={
+            <ProtectedRoute requiredPermission="user_management">
+              <AdminUserManagementPage
+                users={users}
+                orders={orders}
+                merchants={merchants}
+                partners={partners}
+                ledger={financialLedger}
+                assignments={assignments}
+              />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="admins"
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminAdminsManagementPage
+                admins={admins}
+                adminInvites={adminInvites}
+                users={users}
+              />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="roles"
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminRolesPermissionsPage admins={admins} />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="security"
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminSecurityControlPage admins={admins} users={users} orders={orders} />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="merchants"
           element={
-            <AdminMerchantsPage
-              merchants={merchants}
-              shops={shops}
-              subscriptions={merchantSubscriptions}
-              settings={settings}
-            />
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminMerchantsPage
+                merchants={merchants}
+                shops={shops}
+                subscriptions={merchantSubscriptions}
+                settings={settings}
+              />
+            </ProtectedRoute>
           }
         />
-        <Route path="partners" element={<AdminPartnersPage partners={partners} />} />
+        <Route
+          path="partners"
+          element={
+            <ProtectedRoute requiredPermission="delivery_management">
+              <AdminPartnersPage partners={partners} />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="partner-ops"
+          element={
+            <ProtectedRoute requiredPermission="delivery_management">
+              <AdminDeliveryPartnerOpsPage
+                partners={partners}
+                orders={orders}
+                assignments={assignments}
+              />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="shops"
-          element={<AdminShopsPage shops={shops} serviceAreas={serviceAreas} />}
+          element={
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminShopsPage shops={shops} serviceAreas={serviceAreas} />
+            </ProtectedRoute>
+          }
         />
         <Route
           path="categories"
-          element={<AdminCategoriesPage categories={categories} merchants={merchants} />}
+          element={
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminCategoriesPage categories={categories} merchants={merchants} />
+            </ProtectedRoute>
+          }
         />
         <Route
           path="category-requests"
           element={
-            <AdminCategoryRequestsPage
-              requests={categoryRequests}
-              categories={categories}
-              merchants={merchants}
-            />
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminCategoryRequestsPage
+                requests={categoryRequests}
+                categories={categories}
+                merchants={merchants}
+              />
+            </ProtectedRoute>
           }
         />
         <Route
           path="products"
           element={
-            <AdminProductsInventoryPage
-              products={products}
-              shops={shops}
-              categories={categories}
-              mode="products"
-            />
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminProductsInventoryPage
+                products={products}
+                shops={shops}
+                categories={categories}
+                mode="products"
+              />
+            </ProtectedRoute>
           }
         />
         <Route
           path="inventory"
           element={
-            <AdminProductsInventoryPage
-              products={products}
-              shops={shops}
-              categories={categories}
-              mode="inventory"
-            />
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminProductsInventoryPage
+                products={products}
+                shops={shops}
+                categories={categories}
+                mode="inventory"
+              />
+            </ProtectedRoute>
           }
         />
         <Route
           path="payments"
-          element={<AdminPaymentSettingsPage settings={settings} />}
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminPaymentSettingsPage settings={settings} />
+            </ProtectedRoute>
+          }
         />
         <Route
           path="settlements"
-          element={<AdminSettlementsPage ledger={financialLedger} />}
+          element={
+            <ProtectedRoute requiredPermission="order_monitoring">
+              <AdminSettlementsPage ledger={financialLedger} />
+            </ProtectedRoute>
+          }
         />
-        <Route path="coupons" element={<AdminCouponsPage coupons={coupons} />} />
-        <Route path="service-areas" element={<AdminServiceAreasPage serviceAreas={serviceAreas} />} />
+        <Route
+          path="coupons"
+          element={
+            <ProtectedRoute requiredPermission="order_monitoring">
+              <AdminCouponsPage coupons={coupons} />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="service-areas"
+          element={
+            <ProtectedRoute requiredPermission="merchant_management">
+              <AdminServiceAreasPage serviceAreas={serviceAreas} />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="delivery-settings"
-          element={<AdminPlatformConfigPage settings={settings} section="delivery" />}
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminPlatformConfigPage settings={settings} section="delivery" />
+            </ProtectedRoute>
+          }
         />
         <Route
           path="commissions"
-          element={<AdminPlatformConfigPage settings={settings} section="commissions" />}
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminPlatformConfigPage settings={settings} section="commissions" />
+            </ProtectedRoute>
+          }
         />
         <Route path="analytics" element={<AdminAnalyticsPage orders={orders} settings={settings} />} />
         <Route path="alerts" element={<AlertsCenterPage portal="admin" />} />
         <Route
           path="demo-data"
           element={
-            <AdminDemoManagementPage
-              shops={shops}
-              merchants={merchants}
-              partners={partners}
-              products={products}
-              orders={orders}
-            />
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminDemoManagementPage
+                shops={shops}
+                merchants={merchants}
+                partners={partners}
+                products={products}
+                orders={orders}
+              />
+            </ProtectedRoute>
           }
         />
-        <Route path="audit-logs" element={<AdminAuditLogsPage auditLogs={auditLogs} />} />
+        <Route
+          path="audit-logs"
+          element={
+            <ProtectedRoute requiredPermission="audit_logs">
+              <AdminAuditLogsPage auditLogs={auditLogs} />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="settings"
-          element={<AdminPlatformConfigPage settings={settings} section="general" />}
+          element={
+            <ProtectedRoute requiredRole="super_admin">
+              <AdminPlatformConfigPage settings={settings} section="general" />
+            </ProtectedRoute>
+          }
         />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
@@ -570,13 +769,37 @@ export default function App() {
                         />
                       }
                     />
+                    <Route
+                      path="/select-role"
+                      element={
+                        <ProtectedRoute
+                          portalTitle="Select Workspace"
+                          portalSubtitle="Sign in to choose your authorized ZINGO portal."
+                        >
+                          <RoleSelectorPage />
+                        </ProtectedRoute>
+                      }
+                    />
                     <Route path="/customer/*" element={<CustomerPortalRoutes />} />
+                    <Route
+                      path="/merchant/register"
+                      element={
+                        <ProtectedRoute
+                          allowMerchantOnboarding
+                          portalTitle="Register Your ZINGO Store"
+                          portalSubtitle="Sign in with a verified email to complete your merchant subscription and store application."
+                        >
+                          <MerchantOnboardingRoute />
+                        </ProtectedRoute>
+                      }
+                    />
                     <Route
                       path="/merchant/*"
                       element={
                         <ProtectedRoute
+                          requiredRole="merchant"
                           portalTitle="ZINGO Merchant Portal"
-                          portalSubtitle="Sign in with a verified account to register or manage your dark store."
+                          portalSubtitle="Sign in with a verified merchant account to manage your dark store."
                         >
                           <MerchantPortalRoutes basePath="/merchant" />
                         </ProtectedRoute>
@@ -586,10 +809,23 @@ export default function App() {
                       path="/store/*"
                       element={
                         <ProtectedRoute
+                          requiredRole="merchant"
                           portalTitle="ZINGO Store Partner Portal"
-                          portalSubtitle="Sign in with a verified account to register or manage your store."
+                          portalSubtitle="Sign in with a verified merchant account to manage your store."
                         >
                           <MerchantPortalRoutes basePath="/store" />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/delivery/register"
+                      element={
+                        <ProtectedRoute
+                          allowDeliveryOnboarding
+                          portalTitle="Join ZINGO Delivery Fleet"
+                          portalSubtitle="Sign in with a verified email to apply as a ZINGO delivery partner."
+                        >
+                          <DeliveryOnboardingRoute />
                         </ProtectedRoute>
                       }
                     />
@@ -597,8 +833,9 @@ export default function App() {
                       path="/delivery/*"
                       element={
                         <ProtectedRoute
+                          requiredRole="delivery_partner"
                           portalTitle="ZINGO Delivery Partner App"
-                          portalSubtitle="Sign in with a verified account to accept pickups and verify 4-digit delivery OTPs."
+                          portalSubtitle="Sign in with an approved delivery partner account to accept pickups and verify 4-digit delivery OTPs."
                         >
                           <DeliveryPortalRoutes />
                         </ProtectedRoute>
@@ -608,9 +845,9 @@ export default function App() {
                       path="/admin/*"
                       element={
                         <ProtectedRoute
-                          requiredRole="super_admin"
+                          requiredRole="admin"
                           portalTitle="ZINGO Admin Control Room"
-                          portalSubtitle="Restricted to verified Super Admin accounts."
+                          portalSubtitle="Restricted to verified Super Admin and authorized Admin Corner accounts."
                         >
                           <AdminPortalRoutes />
                         </ProtectedRoute>

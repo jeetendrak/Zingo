@@ -1,26 +1,42 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import {
+  ALL_ADMIN_PERMISSIONS,
+  claimPrecreatedRoleRecords,
   ensureUserProfile,
   isDesignatedSuperAdminEmail,
   resendVerificationEmail,
+  resolveAuthorizedPortals,
   resolveRoleHomeRoute,
+  sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
   signUpWithEmail,
+  type AuthorizedPortal,
   type RoleHomeRoute,
 } from '../lib/auth';
-import type { DeliveryPartnerProfile, MerchantProfile, UserProfile } from '../types';
+import type {
+  AdminPermission,
+  AdminRecord,
+  DeliveryPartnerProfile,
+  MerchantProfile,
+  UserProfile,
+} from '../types';
 
 interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
+  adminRecord: AdminRecord | null;
   merchantProfile: MerchantProfile | null;
   partnerProfile: DeliveryPartnerProfile | null;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
+  adminPermissions: AdminPermission[];
+  hasPermission: (permission: AdminPermission) => boolean;
+  availablePortals: AuthorizedPortal[];
   roleHomeRoute: RoleHomeRoute;
   authReady: boolean;
   needsEmailVerification: boolean;
@@ -28,6 +44,7 @@ interface AuthContextValue {
   loginWithGoogle: () => Promise<User>;
   loginWithEmail: (email: string, password: string) => Promise<User>;
   registerWithEmail: (email: string, password: string, displayName: string) => Promise<User>;
+  sendResetEmail: (email: string) => Promise<void>;
   resendVerification: () => Promise<void>;
   reloadUser: () => Promise<boolean>;
   logout: () => Promise<void>;
@@ -38,83 +55,74 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [adminRecord, setAdminRecord] = useState<AdminRecord | null>(null);
   const [merchantProfile, setMerchantProfile] = useState<MerchantProfile | null>(null);
   const [partnerProfile, setPartnerProfile] = useState<DeliveryPartnerProfile | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
 
   const loadRoleProfiles = useCallback(async (firebaseUser: User) => {
     if (!firebaseUser.emailVerified) {
       setProfile(null);
+      setAdminRecord(null);
       setMerchantProfile(null);
       setPartnerProfile(null);
-      setIsAdmin(false);
       return;
     }
 
-    const designatedAdmin = isDesignatedSuperAdminEmail(firebaseUser.email) && firebaseUser.emailVerified;
-
-    let ensured: UserProfile | null = null;
     try {
-      ensured = await ensureUserProfile(firebaseUser);
+      const ensured = await ensureUserProfile(firebaseUser);
       if (ensured) setProfile(ensured);
     } catch {
-      // Proceed to admin & role checks even if profile write encountered a transient issue
+      // Continue role checks even if profile sync encounters transient issues
     }
 
     try {
       const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
-      setIsAdmin(adminSnap.exists() || ensured?.role === 'super_admin' || designatedAdmin);
+      if (adminSnap.exists()) {
+        setAdminRecord(adminSnap.data() as AdminRecord);
+      } else {
+        setAdminRecord(null);
+      }
     } catch {
-      setIsAdmin(ensured?.role === 'super_admin' || designatedAdmin);
+      setAdminRecord(null);
     }
 
     try {
-      const mSnap = await getDocs(
-        query(collection(db, 'merchants'), where('ownerId', '==', firebaseUser.uid), limit(5))
-      );
-      const list = mSnap.docs.map((d) => d.data() as MerchantProfile);
-      setMerchantProfile(list.find((m) => m.approvalStatus === 'approved') || list[0] || null);
+      const claimed = await claimPrecreatedRoleRecords(firebaseUser);
+      setMerchantProfile(claimed.merchantProfile);
+      setPartnerProfile(claimed.partnerProfile);
+      // Re-fetch user profile if role was healed during claim
+      const refreshedSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
+      if (refreshedSnap.exists()) {
+        setProfile(refreshedSnap.data() as UserProfile);
+      }
     } catch {
       setMerchantProfile(null);
-    }
-
-    try {
-      const pSnap = await getDocs(
-        query(collection(db, 'deliveryPartners'), where('ownerId', '==', firebaseUser.uid), limit(5))
-      );
-      const list = pSnap.docs.map((d) => d.data() as DeliveryPartnerProfile);
-      setPartnerProfile(list.find((p) => p.approvalStatus === 'approved') || list[0] || null);
-    } catch {
       setPartnerProfile(null);
     }
   }, []);
 
   useEffect(() => {
     let unsubUserDoc: (() => void) | undefined;
+    let unsubAdminDoc: (() => void) | undefined;
 
     const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       if (unsubUserDoc) {
         unsubUserDoc();
         unsubUserDoc = undefined;
       }
+      if (unsubAdminDoc) {
+        unsubAdminDoc();
+        unsubAdminDoc = undefined;
+      }
 
       setUser(firebaseUser);
 
-      if (!firebaseUser) {
+      if (!firebaseUser || !firebaseUser.emailVerified) {
         setProfile(null);
+        setAdminRecord(null);
         setMerchantProfile(null);
         setPartnerProfile(null);
-        setIsAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-
-      if (!firebaseUser.emailVerified) {
-        setProfile(null);
-        setMerchantProfile(null);
-        setPartnerProfile(null);
-        setIsAdmin(false);
         setAuthReady(true);
         return;
       }
@@ -125,13 +133,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           doc(db, 'users', firebaseUser.uid),
           (snap) => {
             if (snap.exists()) {
-              const data = snap.data() as UserProfile;
-              setProfile(data);
-              if (data.role === 'super_admin') setIsAdmin(true);
+              setProfile(snap.data() as UserProfile);
             }
           },
           () => {
             // Handled via auth refresh
+          }
+        );
+        unsubAdminDoc = onSnapshot(
+          doc(db, 'admins', firebaseUser.uid),
+          (snap) => {
+            setAdminRecord(snap.exists() ? (snap.data() as AdminRecord) : null);
+          },
+          () => {
+            // Ignore non-admin permission errors
           }
         );
       } finally {
@@ -142,6 +157,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsubAuth();
       if (unsubUserDoc) unsubUserDoc();
+      if (unsubAdminDoc) unsubAdminDoc();
     };
   }, [loadRoleProfiles]);
 
@@ -170,6 +186,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return signUpWithEmail(email, password, displayName);
   }, []);
 
+  const sendResetEmail = useCallback(async (email: string) => {
+    await sendPasswordReset(email);
+  }, []);
+
   const resendVerification = useCallback(async () => {
     if (auth.currentUser) {
       await resendVerificationEmail(auth.currentUser);
@@ -192,6 +212,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOutUser();
   }, []);
 
+  const isSuperAdmin = useMemo(() => {
+    if (!user?.emailVerified) return false;
+    if (isDesignatedSuperAdminEmail(user.email)) return true;
+    return (
+      adminRecord?.role === 'super_admin' &&
+      adminRecord.status !== 'suspended'
+    );
+  }, [user, adminRecord]);
+
+  const isAdmin = useMemo(() => {
+    if (!user?.emailVerified) return false;
+    if (isSuperAdmin) return true;
+    return Boolean(adminRecord && adminRecord.status !== 'suspended');
+  }, [user, isSuperAdmin, adminRecord]);
+
+  const adminPermissions = useMemo<AdminPermission[]>(() => {
+    if (isSuperAdmin) return ALL_ADMIN_PERMISSIONS;
+    if (isAdmin && Array.isArray(adminRecord?.permissions)) {
+      return adminRecord.permissions;
+    }
+    return [];
+  }, [isSuperAdmin, isAdmin, adminRecord]);
+
+  const hasPermission = useCallback(
+    (permission: AdminPermission) => isSuperAdmin || adminPermissions.includes(permission),
+    [isSuperAdmin, adminPermissions]
+  );
+
+  const availablePortals = useMemo(
+    () =>
+      resolveAuthorizedPortals({
+        isAdmin,
+        isSuperAdmin,
+        profile,
+        merchantProfile,
+        partnerProfile,
+      }),
+    [isAdmin, isSuperAdmin, profile, merchantProfile, partnerProfile]
+  );
+
   const roleHomeRoute = useMemo(
     () => resolveRoleHomeRoute({ isAdmin, profile, merchantProfile, partnerProfile }),
     [isAdmin, profile, merchantProfile, partnerProfile]
@@ -202,9 +262,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         profile,
+        adminRecord,
         merchantProfile,
         partnerProfile,
         isAdmin,
+        isSuperAdmin,
+        adminPermissions,
+        hasPermission,
+        availablePortals,
         roleHomeRoute,
         authReady,
         needsEmailVerification: Boolean(user && !user.emailVerified),
@@ -212,6 +277,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithGoogle,
         loginWithEmail,
         registerWithEmail,
+        sendResetEmail,
         resendVerification,
         reloadUser,
         logout,

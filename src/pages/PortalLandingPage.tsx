@@ -1,6 +1,16 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { ShoppingBag, Store, Bike, LayoutDashboard, ArrowRight, ShieldCheck, MapPin, Zap } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import {
+  ShoppingBag,
+  Store,
+  Bike,
+  LayoutDashboard,
+  ArrowRight,
+  ShieldCheck,
+  MapPin,
+  Zap,
+  LogOut,
+} from 'lucide-react';
 import { BrandMark } from '../components/common/BrandMark';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,16 +22,18 @@ const PORTALS = [
     path: '/customer',
     accent: 'bg-[#FFD600] text-[#172019]',
     icon: ShoppingBag,
-    summary: 'Browse nearby dark stores, search essentials, build your cart, place COD or UPI orders, and track live delivery.',
+    summary:
+      'Browse nearby dark stores, search essentials, build your cart, place COD or UPI orders, and track live delivery.',
     cta: 'Open Customer App',
   },
   {
     key: 'merchant',
     title: 'Merchant Store App',
-    path: '/merchant',
+    path: '/store',
     accent: 'bg-[#16A34A] text-white',
     icon: Store,
-    summary: 'Manage store hours, product catalogue, real-time stock, incoming order packing, and dispatch handover.',
+    summary:
+      'Manage store hours, product catalogue, real-time stock, incoming order packing, and dispatch handover.',
     cta: 'Open Merchant Portal',
   },
   {
@@ -30,7 +42,8 @@ const PORTALS = [
     path: '/delivery',
     accent: 'bg-[#172019] text-white',
     icon: Bike,
-    summary: 'Toggle online availability, claim ready orders, navigate to pickup and drop, verify 4-digit OTP, and track earnings.',
+    summary:
+      'Toggle online availability, claim ready orders, navigate to pickup and drop, verify OTP & proof, and track earnings.',
     cta: 'Open Partner App',
   },
   {
@@ -39,22 +52,92 @@ const PORTALS = [
     path: '/admin',
     accent: 'bg-[#F8F9F5] text-[#172019] border border-black/15',
     icon: LayoutDashboard,
-    summary: 'Approve merchants and riders, configure fees and service zones, manage coupons, inspect audit logs, and monitor KPIs.',
+    summary:
+      'Approve merchants and riders, manage users and roles, monitor live orders, and review security & audit logs.',
     cta: 'Open Admin Panel',
   },
 ];
 
+export const RoleSelectorPage: React.FC = () => {
+  const { user, authReady, availablePortals, roleHomeRoute, logout } = useAuth();
+
+  if (!authReady) return null;
+  if (!user) return <Navigate to="/login" replace />;
+  if (availablePortals.length <= 1) {
+    return <Navigate to={roleHomeRoute} replace />;
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F8F9F5] px-4 py-12 text-[#172019]">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <BrandMark size="md" />
+          <button
+            type="button"
+            onClick={logout}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-black/12 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out ({user.email})
+          </button>
+        </div>
+
+        <div className="rounded-3xl border border-black/10 bg-white p-6 sm:p-8 shadow-xs">
+          <h1 className="font-display text-2xl font-extrabold text-[#172019]">
+            Select Your ZINGO Workspace
+          </h1>
+          <p className="mt-1 text-sm text-neutral-600">
+            Your verified account ({user.email}) is authorized for multiple portals. Choose where to continue:
+          </p>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2">
+            {availablePortals.map((portal) => (
+              <Link
+                key={portal.path}
+                to={portal.path}
+                className="group flex flex-col justify-between rounded-2xl border border-black/10 bg-[#F8F9F5] p-5 transition-colors hover:border-[#16A34A] hover:bg-white"
+              >
+                <div>
+                  <span className="inline-block rounded-lg bg-[#FFD600]/40 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#172019]">
+                    {portal.role.replace(/_/g, ' ')}
+                  </span>
+                  <h2 className="mt-3 font-display text-lg font-bold text-[#172019]">
+                    {portal.label}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-neutral-600">
+                    {portal.description}
+                  </p>
+                </div>
+                <div className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#16A34A]">
+                  <span>Continue</span>
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const PortalLandingPage: React.FC = () => {
-  const { user, profile, merchantProfile, isAdmin } = useAuth();
+  const { user, profile, merchantProfile, partnerProfile, isAdmin, roleHomeRoute } = useAuth();
+
   const isMerchantUser = Boolean(merchantProfile || profile?.role === 'merchant');
-  const isSignedInRegularCustomer = Boolean(user && !isMerchantUser && !isAdmin);
+  const isPartnerUser = Boolean(partnerProfile || profile?.role === 'delivery_partner');
 
   const visiblePortals = PORTALS.filter((p) => {
-    if (isSignedInRegularCustomer && (p.key === 'merchant' || p.key === 'admin')) {
-      return false;
-    }
-    return true;
+    if (!user) return true;
+    if (isAdmin) return true;
+    if (p.key === 'customer') return true;
+    if (p.key === 'merchant') return isMerchantUser;
+    if (p.key === 'delivery') return isPartnerUser;
+    if (p.key === 'admin') return false;
+    return false;
   });
+
+  const primaryCtaPath = user ? roleHomeRoute : '/customer';
 
   return (
     <div className="min-h-screen bg-[#F8F9F5] text-[#172019]">
@@ -65,13 +148,23 @@ export const PortalLandingPage: React.FC = () => {
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-600">
-            <Link to="/customer" className="hover:text-[#172019] whitespace-nowrap shrink-0">Customer</Link>
-            {!isSignedInRegularCustomer && (
-              <Link to="/merchant" className="hover:text-[#172019] whitespace-nowrap shrink-0">Merchant</Link>
+            <Link to="/customer" className="hover:text-[#172019] whitespace-nowrap shrink-0">
+              Customer
+            </Link>
+            {(!user || isMerchantUser || isAdmin) && (
+              <Link to="/store" className="hover:text-[#172019] whitespace-nowrap shrink-0">
+                Merchant
+              </Link>
             )}
-            <Link to="/delivery" className="hover:text-[#172019] whitespace-nowrap shrink-0">Delivery</Link>
-            {!isSignedInRegularCustomer && (
-              <Link to="/admin" className="hover:text-[#172019] whitespace-nowrap shrink-0">Admin</Link>
+            {(!user || isPartnerUser || isAdmin) && (
+              <Link to="/delivery" className="hover:text-[#172019] whitespace-nowrap shrink-0">
+                Delivery
+              </Link>
+            )}
+            {(!user || isAdmin) && (
+              <Link to="/admin" className="hover:text-[#172019] whitespace-nowrap shrink-0">
+                Admin
+              </Link>
             )}
           </nav>
 
@@ -86,10 +179,10 @@ export const PortalLandingPage: React.FC = () => {
               </Link>
             )}
             <Link
-              to="/customer"
+              to={primaryCtaPath}
               className="rounded-xl bg-[#16A34A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#15803D] whitespace-nowrap shrink-0"
             >
-              Shop Now
+              {user ? 'Open My Portal' : 'Shop Now'}
             </Link>
           </div>
         </div>
@@ -109,18 +202,26 @@ export const PortalLandingPage: React.FC = () => {
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <Link
-                to="/customer"
+                to={primaryCtaPath}
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#FFD600] px-6 py-3 text-sm font-bold text-[#172019] shadow-xs hover:bg-[#f2cb00]"
               >
-                Start Shopping
+                {user ? 'Go to Dashboard' : 'Start Shopping'}
                 <ArrowRight className="h-4 w-4" />
               </Link>
-              {!isSignedInRegularCustomer && (
+              {(!user || (!isMerchantUser && !isAdmin)) && (
                 <Link
-                  to="/store"
+                  to="/merchant/register"
                   className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-black/12 bg-white px-5 py-3 text-sm font-semibold text-[#172019] hover:bg-neutral-50"
                 >
-                  Partner With ZINGO
+                  Register as Merchant
+                </Link>
+              )}
+              {(!user || (!isPartnerUser && !isAdmin)) && (
+                <Link
+                  to="/delivery/register"
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-black/12 bg-white px-5 py-3 text-sm font-semibold text-[#172019] hover:bg-neutral-50"
+                >
+                  Join Delivery Fleet
                 </Link>
               )}
             </div>
@@ -132,7 +233,7 @@ export const PortalLandingPage: React.FC = () => {
                 <MapPin className="h-4 w-4 text-[#16A34A]" /> OpenStreetMap routing
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-[#16A34A]" /> Verified 4-digit OTP delivery
+                <ShieldCheck className="h-4 w-4 text-[#16A34A]" /> Verified OTP & photo proof delivery
               </span>
             </div>
           </div>
@@ -151,14 +252,18 @@ export const PortalLandingPage: React.FC = () => {
         <section className="mt-14">
           <div className="mb-6">
             <h2 className="font-display text-2xl font-bold text-[#172019]">
-              Choose an Application Portal
+              {user ? 'Your Authorized ZINGO Portals' : 'Choose an Application Portal'}
             </h2>
             <p className="mt-1 text-sm text-neutral-600">
               Every role runs against the same live Firestore order pipeline and inventory ledger.
             </p>
           </div>
 
-          <div className={`grid gap-5 sm:grid-cols-2 ${visiblePortals.length <= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-4'}`}>
+          <div
+            className={`grid gap-5 sm:grid-cols-2 ${
+              visiblePortals.length <= 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-4'
+            }`}
+          >
             {visiblePortals.map((p) => {
               const Icon = p.icon;
               return (

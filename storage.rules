@@ -1,0 +1,32 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    match /deliveryProofs/{orderId}/{fileName} {
+      allow read: if request.auth != null &&
+        request.auth.token.email_verified == true &&
+        (
+          resource.metadata.uploadedBy == request.auth.uid ||
+          resource.metadata.customerId == request.auth.uid ||
+          resource.metadata.merchantOwnerId == request.auth.uid ||
+          resource.metadata.deliveryPartnerOwnerId == request.auth.uid ||
+          ('email' in request.auth.token && request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com')
+        );
+
+      allow create: if request.auth != null &&
+        request.auth.token.email_verified == true &&
+        orderId.matches('^[a-zA-Z0-9_\\-]{1,128}$') &&
+        request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|jpg|png|webp)') &&
+        request.resource.metadata != null &&
+        request.resource.metadata.uploadedBy == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+  }
+}

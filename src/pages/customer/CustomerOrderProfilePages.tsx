@@ -27,7 +27,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { canCustomerCancelOrder } from '../../lib/firestore';
+import { canCustomerCancelOrder, regenerateDeliveryOtp } from '../../lib/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCart } from '../../contexts/CartContext';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -36,6 +36,7 @@ import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { formatProductPack } from '../../utils/productUnits';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { LeafletMap, type MapMarker } from '../../components/common/LeafletMap';
+import { OrderTimeline } from '../../components/common/OrderTimeline';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
 import type {
   DeliveryAssignment,
@@ -46,16 +47,13 @@ import type {
   Shop,
 } from '../../types';
 
-const STATUS_STEPS: Array<{ key: string; label: string }> = [
-  { key: 'pending', label: 'Order Placed' },
-  { key: 'accepted', label: 'Store Accepted' },
-  { key: 'preparing', label: 'Packing Items' },
-  { key: 'ready_for_pickup', label: 'Ready for Rider' },
-  { key: 'assigned', label: 'Rider En Route to Store' },
-  { key: 'picked_up', label: 'Picked Up' },
-  { key: 'out_for_delivery', label: 'Arriving Soon' },
-  { key: 'delivered', label: 'Delivered' },
-];
+function toMillisSafe(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
 
 export const CustomerOrderHistoryPage: React.FC = () => {
   const { user } = useAuth();
@@ -265,6 +263,7 @@ export const CustomerActiveTrackingPage: React.FC = () => {
   const [secret, setSecret] = useState<OrderSecret | null>(null);
   const [loading, setLoading] = useState(true);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [regeneratingOtp, setRegeneratingOtp] = useState(false);
 
   useEffect(() => {
     if (!orderId) return;
@@ -286,19 +285,37 @@ export const CustomerActiveTrackingPage: React.FC = () => {
       setAssignment(null);
       return;
     }
+    const assignmentDocId = order.activeAssignmentId || `asg_${orderId}`;
     return onSnapshot(
-      doc(db, 'deliveryAssignments', `asg_${orderId}`),
+      doc(db, 'deliveryAssignments', assignmentDocId),
       (snap) => {
         setAssignment(snap.exists() ? (snap.data() as DeliveryAssignment) : null);
       },
       () => setAssignment(null)
     );
-  }, [orderId, order?.deliveryPartnerId]);
+  }, [orderId, order?.deliveryPartnerId, order?.activeAssignmentId]);
 
   if (loading) return <LoadingSkeleton rows={4} />;
   if (!order) return <EmptyState title="Order not found" description="Unable to load tracking." />;
 
-  const activeIdx = STATUS_STEPS.findIndex((s) => s.key === order.orderStatus);
+  const otpAttempts = secret?.attempts ?? 0;
+  const otpMaxAttempts = secret?.maxAttempts ?? 5;
+  const otpExpMs = toMillisSafe(secret?.expiresAt);
+  const otpExpired = otpExpMs > 0 && otpExpMs < Date.now();
+  const otpLockedOut = otpAttempts >= otpMaxAttempts;
+
+  const handleRegenerateOtp = async () => {
+    setRegeneratingOtp(true);
+    try {
+      await regenerateDeliveryOtp(order);
+      showToast('success', 'Fresh Delivery OTP generated', 'Share the new 4-digit OTP at doorstep handover.');
+    } catch (err) {
+      showToast('error', 'Failed to regenerate OTP', err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      setRegeneratingOtp(false);
+    }
+  };
+
   const markers: MapMarker[] = [
     {
       id: 'customer',
@@ -397,6 +414,8 @@ export const CustomerActiveTrackingPage: React.FC = () => {
                   <p className="text-neutral-500">
                     {order.deliveryMode === 'store_self_delivery'
                       ? `Self-delivery by store${order.selfDeliveryStaffPhone ? ` · ${order.selfDeliveryStaffPhone}` : ''}`
+                      : order.assignmentStatus === 'pending_acceptance'
+                      ? 'Assigned · awaiting partner confirmation'
                       : 'Assigned ZINGO delivery partner'}
                   </p>
                 </div>
@@ -410,39 +429,50 @@ export const CustomerActiveTrackingPage: React.FC = () => {
           </div>
 
           <div className="rounded-2xl border border-black/8 bg-white p-5">
-            <h2 className="font-display text-base font-bold text-[#172019]">Order Timeline</h2>
-            <ol className="mt-4 space-y-3">
-              {STATUS_STEPS.map((step, idx) => {
-                const done = activeIdx >= idx;
-                return (
-                  <li key={step.key} className="flex items-center gap-3 text-xs">
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
-                        done ? 'bg-[#16A34A] text-white' : 'bg-neutral-100 text-neutral-400'
-                      }`}
-                    >
-                      {done ? '✓' : idx + 1}
-                    </span>
-                    <span className={done ? 'font-bold text-[#172019]' : 'text-neutral-400'}>
-                      {step.label}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
+            <h2 className="mb-4 font-display text-base font-bold text-[#172019]">Order Timeline</h2>
+            <OrderTimeline order={order} />
           </div>
+
+          {order.deliveryProof?.downloadUrl && (
+            <div className="rounded-2xl border border-black/8 bg-white p-5 space-y-2">
+              <h2 className="font-display text-base font-bold text-[#172019]">Delivery Photo Proof</h2>
+              <p className="text-xs text-neutral-500">
+                Captured at doorstep handover{order.deliveryProof.uploadedAt ? ` · ${formatDateTime(order.deliveryProof.uploadedAt)}` : ''}.
+              </p>
+              <img
+                src={order.deliveryProof.downloadUrl}
+                alt={`Delivery proof for order #${order.orderId.slice(-6).toUpperCase()}`}
+                className="max-h-64 w-full rounded-xl border border-black/10 object-cover"
+              />
+            </div>
+          )}
         </div>
 
         <div className="space-y-5 lg:col-span-5">
           {secret && !secret.used && !['delivered', 'rejected', 'cancelled'].includes(order.orderStatus) && (
-            <div className="rounded-2xl border-2 border-[#FFD600] bg-[#FFD600]/20 p-5 text-center">
-              <p className="text-xs font-bold text-[#172019]">Share OTP with Delivery Partner</p>
-              <p className="mt-2 font-mono text-4xl font-extrabold tracking-[0.25em] text-[#172019]">
+            <div className="rounded-2xl border-2 border-[#FFD600] bg-[#FFD600]/20 p-5 text-center space-y-2">
+              <p className="text-xs font-bold text-[#172019]">Share Delivery OTP at Doorstep</p>
+              <p className="font-mono text-4xl font-extrabold tracking-[0.25em] text-[#172019]">
                 {secret.otpCode}
               </p>
-              <p className="mt-2 text-xs text-neutral-700">
+              <p className="text-xs text-neutral-700">
                 Only you can see this code. Do not share before receiving your items.
               </p>
+              <p className="font-mono text-[11px] text-neutral-600">
+                Attempts used: {otpAttempts}/{otpMaxAttempts}
+                {otpExpired ? ' · Expired' : ''}
+              </p>
+              {(otpExpired || otpLockedOut || otpAttempts > 0) && (
+                <button
+                  type="button"
+                  disabled={regeneratingOtp}
+                  onClick={handleRegenerateOtp}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-[#172019] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  {regeneratingOtp ? 'Generating...' : 'Regenerate Delivery OTP'}
+                </button>
+              )}
             </div>
           )}
 
@@ -479,12 +509,17 @@ export const CustomerActiveTrackingPage: React.FC = () => {
         confirmLabel="Cancel Order"
         tone="danger"
         onConfirm={async () => {
-          await updateDoc(doc(db, 'orders', order.orderId), {
-            orderStatus: 'cancelled',
-            updatedAt: serverTimestamp(),
-          });
-          setCancelOpen(false);
-          showToast('info', 'Order cancelled');
+          try {
+            await updateDoc(doc(db, 'orders', order.orderId), {
+              orderStatus: 'cancelled',
+              cancelledAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            setCancelOpen(false);
+            showToast('info', 'Order cancelled');
+          } catch (err) {
+            showToast('error', 'Cancellation failed', err instanceof Error ? err.message : 'Unable to cancel order.');
+          }
         }}
         onCancel={() => setCancelOpen(false)}
       />
@@ -603,6 +638,22 @@ export const CustomerOrderDetailsPage: React.FC = () => {
           </div>
         </dl>
       </div>
+
+      <div className="rounded-2xl border border-black/8 bg-white p-6">
+        <h2 className="mb-4 font-display text-base font-bold text-[#172019]">Order Timeline</h2>
+        <OrderTimeline order={order} />
+      </div>
+
+      {order.deliveryProof?.downloadUrl && (
+        <div className="rounded-2xl border border-black/8 bg-white p-6 space-y-2">
+          <h2 className="font-display text-base font-bold text-[#172019]">Delivery Photo Proof</h2>
+          <img
+            src={order.deliveryProof.downloadUrl}
+            alt={`Delivery proof for order #${order.orderId.slice(-6).toUpperCase()}`}
+            className="max-h-64 w-full rounded-xl border border-black/10 object-cover"
+          />
+        </div>
+      )}
 
       {order.orderStatus === 'delivered' && (
         <form onSubmit={handleSubmitReview} className="rounded-2xl border border-black/8 bg-white p-6">

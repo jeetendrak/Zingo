@@ -45,12 +45,13 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
   isSubscriptionExpired = false,
   trialDaysRemaining = null,
 }) => {
-  const { user, logout } = useAuth();
+  const { user, isAdmin, availablePortals, logout } = useAuth();
   const { openRefillAlerts } = useNotifications();
   const { showToast } = useToast();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const showSwitchPortal = availablePortals.length > 1 || isAdmin;
 
   const basePath = location.pathname.startsWith('/store') ? '/store' : '/merchant';
   const pendingCount = orders.filter((o) => o.orderStatus === 'pending').length;
@@ -125,7 +126,7 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-black/8 lg:bg-white lg:p-5">
         <div className="space-y-6">
           <div>
-            <Link to="/" aria-label="ZINGO Portal Switcher">
+            <Link to={showSwitchPortal ? '/select-role' : basePath} aria-label="ZINGO Home">
               <BrandMark size="sm" />
             </Link>
             <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#16A34A]">
@@ -226,12 +227,14 @@ export const MerchantLayout: React.FC<MerchantLayoutProps> = ({
               </button>
             )}
             <NotificationBellButton />
-            <Link
-              to="/"
-              className="rounded-xl border border-black/10 px-3 py-1.5 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
-            >
-              Switch App
-            </Link>
+            {showSwitchPortal && (
+              <Link
+                to="/select-role"
+                className="rounded-xl border border-black/10 px-3 py-1.5 text-xs font-semibold text-[#172019] hover:bg-neutral-50"
+              >
+                Switch Role
+              </Link>
+            )}
           </div>
         </header>
 

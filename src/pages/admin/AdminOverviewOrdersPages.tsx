@@ -1,10 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   Bike,
+  Camera,
   Database,
+  Eye,
   RefreshCw,
+  Search,
+  ShieldAlert,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   Area,
@@ -17,20 +23,25 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { createAppNotification } from '../../lib/alerts';
-import { logAdminAudit } from '../../lib/firestore';
+import { adminOverrideOrderStatusTransaction, logAdminAudit } from '../../lib/firestore';
+import { useAuth } from '../../contexts/AuthContext';
 import { clearDemoEcosystem, seedDemoEcosystem } from '../../services/seedService';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime } from '../../utils/geo';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { OrderTimeline } from '../../components/common/OrderTimeline';
 import { EmptyState, LoadingSkeleton } from '../../components/common/StateViews';
 import type {
   AuditLog,
   DeliveryPartnerProfile,
   MerchantProfile,
   Order,
+  OrderSecret,
+  OrderStageSecret,
+  OrderStatus,
   PlatformSettings,
   Shop,
   UserProfile,
@@ -248,19 +259,90 @@ export const AdminOverviewPage: React.FC<{
   );
 };
 
+function toMillisOrder(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
 export const AdminOrdersPage: React.FC<{
   orders: Order[];
   partners: DeliveryPartnerProfile[];
   settings: PlatformSettings;
 }> = ({ orders, partners, settings }) => {
+  const { user } = useAuth();
   const { showToast } = useToast();
   const [statusFilter, setStatusFilter] = useState('all');
+  const [exceptionFilter, setExceptionFilter] = useState<
+    'all' | 'unassigned' | 'pending_acceptance' | 'missing_proof' | 'stuck'
+  >('all');
+  const [search, setSearch] = useState('');
   const [reassignOrder, setReassignOrder] = useState<Order | null>(null);
   const [selectedPartnerId, setSelectedPartnerId] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Inspect Modal state
+  const [inspectOrder, setInspectOrder] = useState<Order | null>(null);
+  const [inspectSecret, setInspectSecret] = useState<OrderSecret | null>(null);
+  const [inspectStageSecret, setInspectStageSecret] = useState<OrderStageSecret | null>(null);
+  const [loadingSecrets, setLoadingSecrets] = useState(false);
+
+  // Override Modal state
+  const [overrideOrder, setOverrideOrder] = useState<Order | null>(null);
+  const [overrideStatus, setOverrideStatus] = useState<OrderStatus>('delivered');
+  const [overrideNote, setOverrideNote] = useState('');
+  const [overriding, setOverriding] = useState(false);
+
   const approvedPartners = partners.filter((p) => p.approvalStatus === 'approved');
-  const filtered = orders.filter((o) => statusFilter === 'all' || o.orderStatus === statusFilter);
+  const nowMs = Date.now();
+
+  const isStuckOrder = (o: Order) => {
+    if (['delivered', 'cancelled', 'rejected'].includes(o.orderStatus)) return false;
+    const updated = toMillisOrder(o.updatedAt || o.createdAt);
+    return updated > 0 && nowMs - updated > 45 * 60 * 1000;
+  };
+
+  const filtered = orders.filter((o) => {
+    if (statusFilter !== 'all' && o.orderStatus !== statusFilter) return false;
+    if (exceptionFilter === 'unassigned') {
+      if (o.deliveryMode !== 'zingo_partner' || o.orderStatus !== 'ready_for_pickup' || o.deliveryPartnerId) return false;
+    } else if (exceptionFilter === 'pending_acceptance') {
+      if (o.assignmentStatus !== 'pending_acceptance') return false;
+    } else if (exceptionFilter === 'missing_proof') {
+      if (o.orderStatus !== 'delivered' || o.deliveryProof?.downloadUrl) return false;
+    } else if (exceptionFilter === 'stuck') {
+      if (!isStuckOrder(o)) return false;
+    }
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      return (
+        o.orderId.toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        o.shopName.toLowerCase().includes(q) ||
+        (o.deliveryPartnerName || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const openInspect = async (o: Order) => {
+    setInspectOrder(o);
+    setInspectSecret(null);
+    setInspectStageSecret(null);
+    setLoadingSecrets(true);
+    try {
+      const [secSnap, stgSnap] = await Promise.all([
+        getDoc(doc(db, 'orderSecrets', o.orderId)).catch(() => null),
+        getDoc(doc(db, 'orderStageSecrets', o.orderId)).catch(() => null),
+      ]);
+      if (secSnap && secSnap.exists()) setInspectSecret(secSnap.data() as OrderSecret);
+      if (stgSnap && stgSnap.exists()) setInspectStageSecret(stgSnap.data() as OrderStageSecret);
+    } finally {
+      setLoadingSecrets(false);
+    }
+  };
 
   const handleAssignPartner = async () => {
     if (!reassignOrder || !selectedPartnerId) return;
@@ -274,7 +356,7 @@ export const AdminOrdersPage: React.FC<{
     setSaving(true);
     try {
       const batch = writeBatch(db);
-      const assignmentId = `asg_${reassignOrder.orderId}`;
+      const assignmentId = `asg_${reassignOrder.orderId}_${Date.now().toString(36)}`;
       const nextStatus = ['pending', 'accepted', 'preparing', 'ready_for_pickup'].includes(
         reassignOrder.orderStatus
       )
@@ -286,6 +368,8 @@ export const AdminOrdersPage: React.FC<{
         deliveryPartnerOwnerId: partner.ownerId,
         deliveryPartnerName: partner.fullName,
         orderStatus: nextStatus,
+        assignmentStatus: 'pending_acceptance',
+        assignedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
@@ -301,14 +385,14 @@ export const AdminOrdersPage: React.FC<{
           deliveryPartnerOwnerId: partner.ownerId,
           deliveryPartnerName: partner.fullName,
           status: 'assigned',
+          assignedBy: 'admin',
           earningAmount: settings.partnerBaseEarning,
           codAmountToCollect: reassignOrder.total,
           partnerLat: partner.currentLat ?? reassignOrder.shopLat ?? 18.5362,
           partnerLng: partner.currentLng ?? reassignOrder.shopLng ?? 73.7927,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
+        }
       );
 
       batch.update(doc(db, 'deliveryPartners', partner.partnerId), {
@@ -320,9 +404,10 @@ export const AdminOrdersPage: React.FC<{
       await createAppNotification({
         userId: partner.ownerId,
         title: `New Delivery Assigned #${reassignOrder.orderId.slice(-6).toUpperCase()}`,
-        message: `Pick up from ${reassignOrder.shopName} and deliver COD ₹${reassignOrder.total} to ${reassignOrder.customerName}.`,
+        message: `Pick up from ${reassignOrder.shopName} and deliver ₹${reassignOrder.total}. Please accept or decline.`,
         type: 'delivery',
         relatedOrderId: reassignOrder.orderId,
+        dedupeKey: `adm_asg_${reassignOrder.orderId}_${partner.partnerId}`,
       });
       await createAppNotification({
         userId: reassignOrder.customerId,
@@ -330,6 +415,7 @@ export const AdminOrdersPage: React.FC<{
         message: `${partner.fullName} has been assigned to deliver your order from ${reassignOrder.shopName}.`,
         type: 'delivery',
         relatedOrderId: reassignOrder.orderId,
+        dedupeKey: `cust_asg_${reassignOrder.orderId}_${partner.partnerId}`,
       });
       await logAdminAudit({
         action: 'REASSIGN_DELIVERY_PARTNER',
@@ -346,39 +432,117 @@ export const AdminOrdersPage: React.FC<{
     }
   };
 
+  const handleOverrideStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overrideOrder || !user) return;
+    if (!overrideNote.trim()) {
+      showToast('error', 'Reason required', 'Enter an audit reason for overriding order status.');
+      return;
+    }
+    setOverriding(true);
+    try {
+      await adminOverrideOrderStatusTransaction(
+        overrideOrder,
+        overrideStatus,
+        overrideNote.trim(),
+        user.uid
+      );
+      showToast(
+        'success',
+        'Order overridden',
+        `#${overrideOrder.orderId.slice(-6).toUpperCase()} moved to ${overrideStatus.replace(/_/g, ' ')}.`
+      );
+      setOverrideOrder(null);
+      setOverrideNote('');
+    } catch (err) {
+      showToast('error', 'Override failed', err instanceof Error ? err.message : 'Try again.');
+    } finally {
+      setOverriding(false);
+    }
+  };
+
+  const unassignedCount = orders.filter(
+    (o) => o.deliveryMode === 'zingo_partner' && o.orderStatus === 'ready_for_pickup' && !o.deliveryPartnerId
+  ).length;
+  const pendingAccCount = orders.filter((o) => o.assignmentStatus === 'pending_acceptance').length;
+  const stuckCount = orders.filter(isStuckOrder).length;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold text-[#172019]">Live Order Monitor</h1>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-semibold"
-        >
-          <option value="all">All Statuses ({orders.length})</option>
-          {['pending', 'accepted', 'preparing', 'ready_for_pickup', 'assigned', 'picked_up', 'out_for_delivery', 'delivered', 'cancelled', 'rejected'].map(
-            (st) => (
-              <option key={st} value={st}>
-                {st.replace(/_/g, ' ')}
-              </option>
-            )
-          )}
-        </select>
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#172019]">Order Monitoring</h1>
+          <p className="text-xs text-neutral-500">
+            Inspect timelines, Pickup/Delivery OTP status, photo proofs, partner assignments, and manual overrides.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Order ID, shop, customer..."
+              className="rounded-xl border border-black/10 bg-white py-2 pl-8 pr-3 text-xs"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-xl border border-black/10 bg-white px-3.5 py-2 text-xs font-semibold"
+          >
+            <option value="all">All Statuses ({orders.length})</option>
+            {['pending', 'accepted', 'preparing', 'ready_for_pickup', 'assigned', 'picked_up', 'out_for_delivery', 'delivered', 'cancelled', 'rejected'].map(
+              (st) => (
+                <option key={st} value={st}>
+                  {st.replace(/_/g, ' ')}
+                </option>
+              )
+            )}
+          </select>
+        </div>
+      </div>
+
+      {/* Exception Filter Pills */}
+      <div className="flex flex-wrap gap-2 text-xs font-semibold">
+        {(
+          [
+            { id: 'all', label: `All (${orders.length})` },
+            { id: 'unassigned', label: `Ready & Unassigned (${unassignedCount})` },
+            { id: 'pending_acceptance', label: `Awaiting Rider Accept (${pendingAccCount})` },
+            { id: 'stuck', label: `Stuck >45m (${stuckCount})` },
+            { id: 'missing_proof', label: 'Delivered Without Photo' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setExceptionFilter(tab.id)}
+            className={`rounded-xl border px-3 py-1.5 transition ${
+              exceptionFilter === tab.id
+                ? 'border-[#172019] bg-[#172019] text-white'
+                : 'border-black/10 bg-white text-neutral-600 hover:bg-neutral-50'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title="No orders match filter" description="Switch status filter to inspect other orders." />
+        <EmptyState title="No orders match filter" description="Switch filter tabs or clear search query." />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-black/8 bg-white">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-black/8 bg-[#F8F9F5] text-neutral-600">
               <tr>
                 <th className="px-4 py-3 font-bold">Order</th>
-                <th className="px-4 py-3 font-bold">Customer & Store</th>
-                <th className="px-4 py-3 font-bold">Total (COD)</th>
-                <th className="px-4 py-3 font-bold">Status</th>
+                <th className="px-4 py-3 font-bold">Customer &amp; Store</th>
+                <th className="px-4 py-3 font-bold">Total</th>
+                <th className="px-4 py-3 font-bold">Status &amp; Verification</th>
                 <th className="px-4 py-3 font-bold">Fulfilment / Rider</th>
-                <th className="px-4 py-3 font-bold">Action</th>
+                <th className="px-4 py-3 font-bold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/6">
@@ -399,9 +563,28 @@ export const AdminOrdersPage: React.FC<{
                     </td>
                     <td className="px-4 py-3 font-mono font-bold text-[#172019]">
                       {formatCurrency(o.total)}
+                      <div className="font-sans text-[10px] font-medium text-neutral-500">
+                        {o.paymentMethod} · {o.paymentStatus}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 font-bold capitalize text-[#16A34A]">
-                      {o.orderStatus.replace(/_/g, ' ')}
+                    <td className="px-4 py-3">
+                      <span className="font-bold capitalize text-[#16A34A]">
+                        {o.orderStatus.replace(/_/g, ' ')}
+                      </span>
+                      <div className="mt-0.5 flex flex-wrap gap-1.5 text-[10px] text-neutral-500">
+                        {o.pickupVerified && <span className="text-[#16A34A] font-semibold">Pickup PIN ✓</span>}
+                        {o.otpVerified && <span className="text-[#16A34A] font-semibold">OTP ✓</span>}
+                        {o.deliveryProof?.downloadUrl && (
+                          <span className="inline-flex items-center gap-0.5 text-[#16A34A] font-semibold">
+                            <Camera className="h-2.5 w-2.5" /> Photo ✓
+                          </span>
+                        )}
+                        {o.overriddenBy && (
+                          <span className="inline-flex items-center gap-0.5 text-amber-700 font-semibold">
+                            <AlertTriangle className="h-2.5 w-2.5" /> Overridden
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-neutral-700">
                       {isSelfDelivery ? (
@@ -414,16 +597,27 @@ export const AdminOrdersPage: React.FC<{
                           )}
                         </div>
                       ) : (
-                        o.deliveryPartnerName || <span className="text-neutral-400">Unassigned (ZINGO Rider)</span>
+                        <div>
+                          {o.deliveryPartnerName || <span className="text-neutral-400">Unassigned (ZINGO Rider)</span>}
+                          {o.assignmentStatus && o.assignmentStatus !== 'unassigned' && (
+                            <p className="text-[10px] capitalize text-neutral-500">
+                              Assignment: {o.assignmentStatus.replace(/_/g, ' ')}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      {isSelfDelivery ? (
-                        <span className="inline-block rounded-lg bg-[#F8F9F5] px-2.5 py-1 text-[11px] font-semibold text-neutral-600">
-                          Store Managed
-                        </span>
-                      ) : (
-                        !terminal && (
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openInspect(o)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1.5 font-semibold hover:bg-neutral-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          Inspect
+                        </button>
+                        {!isSelfDelivery && !terminal && (
                           <button
                             type="button"
                             onClick={() => {
@@ -433,10 +627,22 @@ export const AdminOrdersPage: React.FC<{
                             className="inline-flex items-center gap-1 rounded-lg border border-black/12 px-2.5 py-1.5 font-semibold hover:bg-neutral-50"
                           >
                             <Bike className="h-3.5 w-3.5" />
-                            {o.deliveryPartnerId ? 'Reassign' : 'Assign Rider'}
+                            {o.deliveryPartnerId ? 'Reassign' : 'Assign'}
                           </button>
-                        )
-                      )}
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverrideOrder(o);
+                            setOverrideStatus(o.orderStatus);
+                            setOverrideNote('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          Override
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -446,6 +652,91 @@ export const AdminOrdersPage: React.FC<{
         </div>
       )}
 
+      {/* Inspect Order Drawer / Modal */}
+      {inspectOrder && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between border-b border-black/8 pb-3">
+              <div>
+                <p className="font-mono text-xs font-bold text-neutral-500">
+                  ORDER #{inspectOrder.orderId}
+                </p>
+                <h2 className="font-display text-lg font-extrabold text-[#172019]">
+                  {inspectOrder.shopName} → {inspectOrder.customerName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectOrder(null)}
+                className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3 text-xs">
+              <div className="rounded-xl bg-[#F8F9F5] p-3">
+                <p className="font-bold text-neutral-500">Customer Delivery OTP</p>
+                {loadingSecrets ? (
+                  <p className="mt-1 text-neutral-400">Loading...</p>
+                ) : inspectSecret ? (
+                  <p className="mt-1 font-mono font-bold text-[#172019]">
+                    Code: {inspectSecret.otpCode} · {inspectSecret.used ? 'Used ✓' : 'Pending'} · Attempts: {inspectSecret.attempts ?? 0}/{inspectSecret.maxAttempts ?? 5}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-neutral-500">Not available</p>
+                )}
+              </div>
+              <div className="rounded-xl bg-[#F8F9F5] p-3">
+                <p className="font-bold text-neutral-500">Partner Pickup PIN</p>
+                {loadingSecrets ? (
+                  <p className="mt-1 text-neutral-400">Loading...</p>
+                ) : inspectStageSecret ? (
+                  <p className="mt-1 font-mono font-bold text-[#172019]">
+                    PIN: {inspectStageSecret.pickupPin} · {inspectStageSecret.pickupUsed ? 'Verified ✓' : 'Pending'} · Tries: {inspectStageSecret.pickupAttempts ?? 0}/{inspectStageSecret.maxAttempts ?? 5}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-neutral-500">Legacy / Self-Delivery</p>
+                )}
+              </div>
+              <div className="rounded-xl bg-[#F8F9F5] p-3">
+                <p className="font-bold text-neutral-500">Override Status</p>
+                <p className="mt-1 text-[#172019]">
+                  {inspectOrder.overriddenBy ? `By ${inspectOrder.overriddenBy}: ${inspectOrder.overrideNote}` : 'Normal lifecycle'}
+                </p>
+              </div>
+            </div>
+
+            {inspectOrder.deliveryProof?.downloadUrl && (
+              <div className="rounded-2xl border border-[#16A34A]/25 bg-[#16A34A]/5 p-4">
+                <p className="text-xs font-bold text-[#16A34A]">
+                  Verified Delivery Photo Proof
+                </p>
+                <div className="mt-2 flex flex-wrap items-start gap-4">
+                  <img
+                    src={inspectOrder.deliveryProof.downloadUrl}
+                    alt={`Delivery proof for #${inspectOrder.orderId.slice(-6)}`}
+                    className="h-36 w-36 rounded-xl border border-black/10 object-cover"
+                  />
+                  <div className="text-xs text-neutral-600 space-y-1">
+                    <p><strong>File:</strong> {inspectOrder.deliveryProof.fileName}</p>
+                    <p><strong>Uploaded by:</strong> {inspectOrder.deliveryProof.uploadedBy}</p>
+                    <p><strong>Time:</strong> {formatDateTime(inspectOrder.deliveryProof.uploadedAt)}</p>
+                    <p><strong>Size:</strong> {Math.round(inspectOrder.deliveryProof.sizeBytes / 1024)} KB</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-black/8 p-4">
+              <h3 className="mb-3 font-display text-sm font-bold text-[#172019]">Order Lifecycle Timeline</h3>
+              <OrderTimeline order={inspectOrder} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Reassign Modal */}
       {reassignOrder && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
@@ -488,6 +779,72 @@ export const AdminOrdersPage: React.FC<{
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Audited Status Override Modal */}
+      {overrideOrder && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form onSubmit={handleOverrideStatus} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold text-[#172019]">
+                Manual Status Override · #{overrideOrder.orderId.slice(-6).toUpperCase()}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setOverrideOrder(null)}
+                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-neutral-500">
+              Admin overrides record an immutable audit entry and notify affected participants.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">New Order Status</label>
+              <select
+                value={overrideStatus}
+                onChange={(e) => setOverrideStatus(e.target.value as OrderStatus)}
+                className="w-full rounded-xl border border-black/15 px-3 py-2 text-sm"
+              >
+                {['pending', 'accepted', 'preparing', 'ready_for_pickup', 'assigned', 'picked_up', 'out_for_delivery', 'delivered', 'cancelled', 'rejected'].map(
+                  (st) => (
+                    <option key={st} value={st}>
+                      {st.replace(/_/g, ' ')}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Audit Reason (required)</label>
+              <textarea
+                rows={3}
+                required
+                value={overrideNote}
+                onChange={(e) => setOverrideNote(e.target.value)}
+                placeholder="e.g. Customer verified delivery manually on call..."
+                className="w-full rounded-xl border border-black/15 px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setOverrideOrder(null)}
+                className="rounded-xl border border-black/12 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={overriding || !overrideNote.trim()}
+                className="rounded-xl bg-[#172019] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {overriding ? 'Applying...' : 'Apply Override'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

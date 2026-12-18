@@ -23,10 +23,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     user,
     authReady,
     roleHomeRoute,
+    availablePortals,
     needsEmailVerification,
     loginWithGoogle,
     loginWithEmail,
     registerWithEmail,
+    sendResetEmail,
     resendVerification,
     reloadUser,
     logout,
@@ -39,13 +41,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [resetSentMsg, setResetSentMsg] = useState('');
 
   useEffect(() => {
     if (redirectOnAuth && authReady && user && user.emailVerified) {
-      navigate(roleHomeRoute, { replace: true });
+      if (availablePortals.length > 1) {
+        navigate('/select-role', { replace: true });
+      } else {
+        navigate(roleHomeRoute, { replace: true });
+      }
     }
-  }, [redirectOnAuth, authReady, user, roleHomeRoute, navigate]);
+  }, [redirectOnAuth, authReady, user, availablePortals.length, roleHomeRoute, navigate]);
 
   const handleGoogle = async () => {
     setBusy(true);
@@ -66,6 +74,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     e.preventDefault();
     setBusy(true);
     setErrorMsg('');
+    setResetSentMsg('');
     try {
       if (mode === 'login') {
         const loggedUser = await loginWithEmail(email, password);
@@ -88,6 +97,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setErrorMsg(msg);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setErrorMsg('');
+    setResetSentMsg('');
+    if (!email.trim()) {
+      setErrorMsg('Enter your email address above first to receive a password reset link.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await sendResetEmail(email.trim());
+      setResetSentMsg(`Password reset email sent to ${email.trim()}.`);
+      showToast('success', 'Password reset sent', 'Check your inbox to reset your password.');
+    } catch (err) {
+      setErrorMsg(formatAuthError(err));
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -187,6 +215,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           )}
 
+          {resetSentMsg && (
+            <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              {resetSentMsg}
+            </div>
+          )}
+
           <button
             type="button"
             disabled={busy}
@@ -228,6 +262,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => {
                     setMode('login');
                     setErrorMsg('');
+                    setResetSentMsg('');
                   }}
                   className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
                     mode === 'login' ? 'bg-white text-[#172019] shadow-xs' : 'text-neutral-500'
@@ -240,6 +275,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   onClick={() => {
                     setMode('signup');
                     setErrorMsg('');
+                    setResetSentMsg('');
                   }}
                   className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
                     mode === 'signup' ? 'bg-white text-[#172019] shadow-xs' : 'text-neutral-500'
@@ -277,7 +313,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#172019]">Password</label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-[#172019]">Password</label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={handleForgotPassword}
+                        className="text-xs font-semibold text-[#16A34A] hover:underline disabled:opacity-50"
+                      >
+                        {resetBusy ? 'Sending...' : 'Forgot password?'}
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="password"
                     required

@@ -32,10 +32,26 @@ service cloud.firestore {
         request.auth.token.email.lower() == 'jeetendrakulkarni1@gmail.com';
     }
 
-    function isAdmin() {
+    function isSuperAdmin() {
       return isSignedIn() && (
         isDesignatedSuperAdminEmail() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin' &&
+          (!('status' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status == 'active')
+        )
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          (!('status' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data) ||
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status == 'active')
+        )
       );
     }
 
@@ -43,6 +59,12 @@ service cloud.firestore {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/deliveryPartners/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/deliveryPartners/$(request.auth.uid)).data.approvalStatus == 'approved';
+    }
+
+    function isVerifiedMerchantUser() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'merchant';
     }
 
     function isShopSubscriptionValid(shopData) {
@@ -76,32 +98,56 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'photoURL', 'role', 'status', 'defaultAddressId', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'photoURL', 'role', 'status', 'isArchived', 'archivedAt', 'suspendedReason', 'claimedMerchantId', 'defaultAddressId', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() <= 254 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
         (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
         (!('defaultAddressId' in data) || (data.defaultAddressId is string && data.defaultAddressId.size() <= 128)) &&
+        (!('claimedMerchantId' in data) || (data.claimedMerchantId is string && data.claimedMerchantId.size() <= 128)) &&
+        (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 300)) &&
+        (!('isArchived' in data) || data.isArchived is bool) &&
+        (!('archivedAt' in data) || data.archivedAt is timestamp) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
-        data.role in ['customer', 'merchant', 'delivery_partner', 'super_admin'] &&
-        data.status in ['active', 'suspended'] &&
+        data.role in ['customer', 'merchant', 'delivery_partner', 'admin', 'super_admin'] &&
+        data.status in ['active', 'suspended', 'deactivated'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidAdminRecord(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() <= 254 &&
-        data.role == 'super_admin' &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        data.role in ['admin', 'super_admin'] &&
+        (!('permissions' in data) || (data.permissions is list && data.permissions.size() <= 20 && (data.permissions.size() == 0 || data.permissions[0] is string))) &&
+        (!('status' in data) || data.status in ['active', 'suspended']) &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['inviteId', 'email', 'displayName', 'role', 'permissions', 'status', 'invitedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['inviteId', 'email', 'displayName', 'role', 'permissions', 'status', 'invitedBy', 'acceptedUid', 'createdAt', 'updatedAt']) &&
+        data.inviteId is string && data.inviteId.size() >= 3 && data.inviteId.size() <= 128 &&
+        data.email is string && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['admin', 'super_admin'] &&
+        data.permissions is list && data.permissions.size() <= 20 &&
+        data.status in ['pending', 'accepted', 'revoked'] &&
+        data.invitedBy is string && data.invitedBy.size() <= 128 &&
+        (!('acceptedUid' in data) || (data.acceptedUid is string && data.acceptedUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidMerchant(data) {
       return data.keys().hasAll(['merchantId', 'ownerId', 'businessName', 'ownerName', 'email', 'phone', 'approvalStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['merchantId', 'ownerId', 'businessName', 'ownerName', 'email', 'phone', 'gstNumber', 'approvalStatus', 'rejectionReason', 'approvedAt', 'trialStartAt', 'trialEndAt', 'subscriptionStatus', 'currentPlan', 'latestSubscriptionId', 'allowedPaymentMethods', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['merchantId', 'ownerId', 'businessName', 'ownerName', 'email', 'phone', 'gstNumber', 'approvalStatus', 'rejectionReason', 'approvedAt', 'trialStartAt', 'trialEndAt', 'subscriptionStatus', 'currentPlan', 'latestSubscriptionId', 'allowedPaymentMethods', 'isArchived', 'archivedAt', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.merchantId) &&
         isValidId(data.ownerId) &&
         data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120 &&
@@ -123,6 +169,8 @@ service cloud.firestore {
           data.allowedPaymentMethods[0] in ['COD', 'UPI'] &&
           (data.allowedPaymentMethods.size() == 1 || data.allowedPaymentMethods[1] in ['COD', 'UPI'])
         )) &&
+        (!('isArchived' in data) || data.isArchived is bool) &&
+        (!('archivedAt' in data) || data.archivedAt is timestamp) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended'] &&
         data.createdAt is timestamp &&
@@ -131,7 +179,7 @@ service cloud.firestore {
 
     function isValidDeliveryPartner(data) {
       return data.keys().hasAll(['partnerId', 'ownerId', 'fullName', 'email', 'phone', 'vehicleType', 'vehicleNumber', 'approvalStatus', 'isOnline', 'completedDeliveries', 'totalEarnings', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['partnerId', 'ownerId', 'fullName', 'email', 'phone', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'approvalStatus', 'rejectionReason', 'isOnline', 'currentLat', 'currentLng', 'zoneName', 'city', 'isSimulatedLocation', 'activeAssignmentId', 'completedDeliveries', 'totalEarnings', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['partnerId', 'ownerId', 'fullName', 'email', 'phone', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'approvalStatus', 'rejectionReason', 'isOnline', 'availabilityStatus', 'currentLat', 'currentLng', 'lastLocationUpdatedAt', 'zoneName', 'serviceZones', 'city', 'isSimulatedLocation', 'activeAssignmentId', 'maxActiveAssignments', 'completedDeliveries', 'totalEarnings', 'isArchived', 'archivedAt', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.partnerId) &&
         isValidId(data.ownerId) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
@@ -141,12 +189,18 @@ service cloud.firestore {
         data.vehicleNumber is string && data.vehicleNumber.size() >= 2 && data.vehicleNumber.size() <= 24 &&
         (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 40)) &&
         (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        (!('availabilityStatus' in data) || data.availabilityStatus in ['available', 'busy', 'offline', 'suspended']) &&
         (!('currentLat' in data) || data.currentLat is number) &&
         (!('currentLng' in data) || data.currentLng is number) &&
+        (!('lastLocationUpdatedAt' in data) || data.lastLocationUpdatedAt is timestamp) &&
         (!('zoneName' in data) || (data.zoneName is string && data.zoneName.size() <= 100)) &&
+        (!('serviceZones' in data) || (data.serviceZones is list && data.serviceZones.size() <= 50 && (data.serviceZones.size() == 0 || data.serviceZones[0] is string))) &&
         (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
         (!('isSimulatedLocation' in data) || data.isSimulatedLocation is bool) &&
         (!('activeAssignmentId' in data) || (data.activeAssignmentId is string && data.activeAssignmentId.size() <= 128)) &&
+        (!('maxActiveAssignments' in data) || (data.maxActiveAssignments is number && data.maxActiveAssignments >= 1 && data.maxActiveAssignments <= 10)) &&
+        (!('isArchived' in data) || data.isArchived is bool) &&
+        (!('archivedAt' in data) || data.archivedAt is timestamp) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended'] &&
         data.isOnline is bool &&
@@ -158,7 +212,7 @@ service cloud.firestore {
 
     function isValidShop(data) {
       return data.keys().hasAll(['shopId', 'merchantId', 'ownerId', 'name', 'address', 'area', 'lat', 'lng', 'deliveryRadiusKm', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'approvalStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['shopId', 'merchantId', 'ownerId', 'name', 'description', 'address', 'area', 'locality', 'city', 'state', 'pincode', 'serviceablePincodes', 'addressVerificationStatus', 'preciseAddressPending', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryMode', 'deliveryAvailable', 'selfDeliveryFee', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'rating', 'reviewCount', 'imageUrl', 'approvalStatus', 'trialEndAt', 'subscriptionStatus', 'allowedPaymentMethods', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['shopId', 'merchantId', 'ownerId', 'name', 'description', 'address', 'area', 'locality', 'city', 'state', 'pincode', 'serviceablePincodes', 'addressVerificationStatus', 'preciseAddressPending', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryMode', 'deliveryAvailable', 'selfDeliveryFee', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'rating', 'reviewCount', 'imageUrl', 'approvalStatus', 'trialEndAt', 'subscriptionStatus', 'allowedPaymentMethods', 'isArchived', 'archivedAt', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.shopId) &&
         isValidId(data.merchantId) &&
         isValidId(data.ownerId) &&
@@ -195,6 +249,8 @@ service cloud.firestore {
           data.allowedPaymentMethods[0] in ['COD', 'UPI'] &&
           (data.allowedPaymentMethods.size() == 1 || data.allowedPaymentMethods[1] in ['COD', 'UPI'])
         )) &&
+        (!('isArchived' in data) || data.isArchived is bool) &&
+        (!('archivedAt' in data) || data.archivedAt is timestamp) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.approvalStatus in ['pending', 'approved', 'rejected', 'suspended'] &&
         data.createdAt is timestamp &&
@@ -313,7 +369,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['orderId', 'idempotencyKey', 'customerId', 'customerName', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'items', 'itemSubtotal', 'discount', 'deliveryFee', 'platformFee', 'tax', 'total', 'paymentMethod', 'paymentStatus', 'orderStatus', 'deliveryAddressSnapshot', 'otpVerified', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'idempotencyKey', 'customerId', 'customerName', 'customerPhone', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'shopAddress', 'shopLat', 'shopLng', 'deliveryMode', 'selfDeliveryStaffName', 'selfDeliveryStaffPhone', 'selfDeliveryDispatchedAt', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'items', 'itemSubtotal', 'discount', 'couponCode', 'deliveryFee', 'platformFee', 'tax', 'total', 'merchantPayable', 'platformCommission', 'refundAmount', 'settlementStatus', 'settlementId', 'paymentMethod', 'paymentStatus', 'upiTransactionRef', 'orderStatus', 'deliveryAddressSnapshot', 'deliveryInstructions', 'otpVerified', 'otpExpiresAt', 'rating', 'reviewComment', 'rejectionReason', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'idempotencyKey', 'customerId', 'customerName', 'customerPhone', 'merchantId', 'merchantOwnerId', 'shopId', 'shopName', 'shopAddress', 'shopLat', 'shopLng', 'deliveryMode', 'selfDeliveryStaffName', 'selfDeliveryStaffPhone', 'selfDeliveryDispatchedAt', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'activeAssignmentId', 'assignmentStatus', 'assignedAt', 'assignmentExpiresAt', 'partnerAcceptedAt', 'merchantConfirmedAt', 'preparingAt', 'readyAt', 'pickedUpAt', 'outForDeliveryAt', 'deliveredAt', 'completedAt', 'cancelledAt', 'rejectedAt', 'pickupVerified', 'pickupVerifiedAt', 'confirmVerified', 'confirmVerifiedAt', 'deliveryProof', 'lastOtpFailureAt', 'overrideNote', 'overriddenBy', 'overriddenAt', 'items', 'itemSubtotal', 'discount', 'couponCode', 'deliveryFee', 'platformFee', 'tax', 'total', 'merchantPayable', 'platformCommission', 'refundAmount', 'settlementStatus', 'settlementId', 'paymentMethod', 'paymentStatus', 'upiTransactionRef', 'orderStatus', 'deliveryAddressSnapshot', 'deliveryInstructions', 'otpVerified', 'otpExpiresAt', 'rating', 'reviewComment', 'rejectionReason', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.orderId) &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 128 &&
         isValidId(data.customerId) &&
@@ -333,6 +389,29 @@ service cloud.firestore {
         (!('deliveryPartnerId' in data) || (data.deliveryPartnerId is string && data.deliveryPartnerId.size() <= 128)) &&
         (!('deliveryPartnerOwnerId' in data) || (data.deliveryPartnerOwnerId is string && data.deliveryPartnerOwnerId.size() <= 128)) &&
         (!('deliveryPartnerName' in data) || (data.deliveryPartnerName is string && data.deliveryPartnerName.size() <= 100)) &&
+        (!('activeAssignmentId' in data) || (data.activeAssignmentId is string && data.activeAssignmentId.size() <= 160)) &&
+        (!('assignmentStatus' in data) || data.assignmentStatus in ['unassigned', 'pending_acceptance', 'accepted', 'rejected', 'timed_out']) &&
+        (!('assignedAt' in data) || data.assignedAt is timestamp) &&
+        (!('assignmentExpiresAt' in data) || data.assignmentExpiresAt is timestamp) &&
+        (!('partnerAcceptedAt' in data) || data.partnerAcceptedAt is timestamp) &&
+        (!('merchantConfirmedAt' in data) || data.merchantConfirmedAt is timestamp) &&
+        (!('preparingAt' in data) || data.preparingAt is timestamp) &&
+        (!('readyAt' in data) || data.readyAt is timestamp) &&
+        (!('pickedUpAt' in data) || data.pickedUpAt is timestamp) &&
+        (!('outForDeliveryAt' in data) || data.outForDeliveryAt is timestamp) &&
+        (!('deliveredAt' in data) || data.deliveredAt is timestamp) &&
+        (!('completedAt' in data) || data.completedAt is timestamp) &&
+        (!('cancelledAt' in data) || data.cancelledAt is timestamp) &&
+        (!('rejectedAt' in data) || data.rejectedAt is timestamp) &&
+        (!('pickupVerified' in data) || data.pickupVerified is bool) &&
+        (!('pickupVerifiedAt' in data) || data.pickupVerifiedAt is timestamp) &&
+        (!('confirmVerified' in data) || data.confirmVerified is bool) &&
+        (!('confirmVerifiedAt' in data) || data.confirmVerifiedAt is timestamp) &&
+        (!('deliveryProof' in data) || data.deliveryProof is map) &&
+        (!('lastOtpFailureAt' in data) || data.lastOtpFailureAt is timestamp) &&
+        (!('overrideNote' in data) || (data.overrideNote is string && data.overrideNote.size() <= 400)) &&
+        (!('overriddenBy' in data) || (data.overriddenBy is string && data.overriddenBy.size() <= 128)) &&
+        (!('overriddenAt' in data) || data.overriddenAt is timestamp) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map &&
         data.itemSubtotal is number && data.itemSubtotal > 0 &&
         data.discount is number && data.discount >= 0 &&
@@ -364,7 +443,7 @@ service cloud.firestore {
 
     function isValidOrderSecret(data) {
       return data.keys().hasAll(['orderId', 'customerId', 'otpCode', 'otpHash', 'otpSalt', 'used', 'expiresAt', 'createdAt']) &&
-        data.keys().hasOnly(['orderId', 'customerId', 'otpCode', 'otpHash', 'otpSalt', 'used', 'submittedOtp', 'expiresAt', 'createdAt']) &&
+        data.keys().hasOnly(['orderId', 'customerId', 'otpCode', 'otpHash', 'otpSalt', 'used', 'submittedOtp', 'attempts', 'maxAttempts', 'lastFailedAt', 'lockedUntil', 'resentAt', 'expiresAt', 'createdAt']) &&
         isValidId(data.orderId) &&
         isValidId(data.customerId) &&
         data.otpCode is string && data.otpCode.matches('^[0-9]{4}$') &&
@@ -372,8 +451,38 @@ service cloud.firestore {
         data.otpSalt is string && data.otpSalt.size() >= 8 && data.otpSalt.size() <= 64 &&
         data.used is bool &&
         (!('submittedOtp' in data) || (data.submittedOtp is string && data.submittedOtp.matches('^[0-9]{4}$'))) &&
+        (!('attempts' in data) || (data.attempts is number && data.attempts >= 0 && data.attempts <= 20)) &&
+        (!('maxAttempts' in data) || (data.maxAttempts is number && data.maxAttempts >= 1 && data.maxAttempts <= 20)) &&
+        (!('lastFailedAt' in data) || data.lastFailedAt is timestamp) &&
+        (!('lockedUntil' in data) || data.lockedUntil is timestamp) &&
+        (!('resentAt' in data) || data.resentAt is timestamp) &&
         data.expiresAt is timestamp &&
         data.createdAt is timestamp;
+    }
+
+    function isValidOrderStageSecret(data) {
+      return data.keys().hasAll(['orderId', 'merchantOwnerId', 'customerId', 'pickupPin', 'pickupPinHash', 'pickupSalt', 'pickupUsed', 'pickupAttempts', 'maxAttempts', 'pickupExpiresAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'merchantOwnerId', 'customerId', 'pickupPin', 'pickupPinHash', 'pickupSalt', 'pickupUsed', 'submittedPickupPin', 'pickupAttempts', 'maxAttempts', 'pickupExpiresAt', 'pickupLastFailedAt', 'confirmPin', 'confirmPinHash', 'confirmSalt', 'confirmUsed', 'submittedConfirmPin', 'confirmAttempts', 'createdAt', 'updatedAt']) &&
+        isValidId(data.orderId) &&
+        isValidId(data.merchantOwnerId) &&
+        isValidId(data.customerId) &&
+        data.pickupPin is string && data.pickupPin.matches('^[0-9]{4}$') &&
+        data.pickupPinHash is string && data.pickupPinHash.size() == 64 &&
+        data.pickupSalt is string && data.pickupSalt.size() >= 8 && data.pickupSalt.size() <= 64 &&
+        data.pickupUsed is bool &&
+        (!('submittedPickupPin' in data) || (data.submittedPickupPin is string && data.submittedPickupPin.matches('^[0-9]{4}$'))) &&
+        data.pickupAttempts is number && data.pickupAttempts >= 0 && data.pickupAttempts <= 20 &&
+        data.maxAttempts is number && data.maxAttempts >= 1 && data.maxAttempts <= 20 &&
+        data.pickupExpiresAt is timestamp &&
+        (!('pickupLastFailedAt' in data) || data.pickupLastFailedAt is timestamp) &&
+        (!('confirmPin' in data) || (data.confirmPin is string && data.confirmPin.matches('^[0-9]{4}$'))) &&
+        (!('confirmPinHash' in data) || (data.confirmPinHash is string && data.confirmPinHash.size() == 64)) &&
+        (!('confirmSalt' in data) || (data.confirmSalt is string && data.confirmSalt.size() >= 8 && data.confirmSalt.size() <= 64)) &&
+        (!('confirmUsed' in data) || data.confirmUsed is bool) &&
+        (!('submittedConfirmPin' in data) || (data.submittedConfirmPin is string && data.submittedConfirmPin.matches('^[0-9]{4}$'))) &&
+        (!('confirmAttempts' in data) || (data.confirmAttempts is number && data.confirmAttempts >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidCoupon(data) {
@@ -395,7 +504,7 @@ service cloud.firestore {
 
     function isValidAssignment(data) {
       return data.keys().hasAll(['assignmentId', 'orderId', 'shopId', 'merchantId', 'customerId', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'status', 'earningAmount', 'codAmountToCollect', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['assignmentId', 'orderId', 'shopId', 'merchantId', 'customerId', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'status', 'earningAmount', 'codAmountToCollect', 'partnerLat', 'partnerLng', 'isDemo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['assignmentId', 'orderId', 'shopId', 'merchantId', 'customerId', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'status', 'assignedBy', 'acceptedAt', 'declinedAt', 'declineReason', 'pickedUpAt', 'deliveredAt', 'earningAmount', 'codAmountToCollect', 'partnerLat', 'partnerLng', 'isDemo', 'createdAt', 'updatedAt']) &&
         isValidId(data.assignmentId) &&
         isValidId(data.orderId) &&
         isValidId(data.shopId) &&
@@ -405,6 +514,12 @@ service cloud.firestore {
         isValidId(data.deliveryPartnerOwnerId) &&
         (!('deliveryPartnerName' in data) || (data.deliveryPartnerName is string && data.deliveryPartnerName.size() <= 100)) &&
         data.status in ['assigned', 'accepted', 'picked_up', 'out_for_delivery', 'delivered', 'reassigned', 'cancelled'] &&
+        (!('assignedBy' in data) || data.assignedBy in ['merchant_manual', 'partner_claim', 'admin']) &&
+        (!('acceptedAt' in data) || data.acceptedAt is timestamp) &&
+        (!('declinedAt' in data) || data.declinedAt is timestamp) &&
+        (!('declineReason' in data) || (data.declineReason is string && data.declineReason.size() <= 300)) &&
+        (!('pickedUpAt' in data) || data.pickedUpAt is timestamp) &&
+        (!('deliveredAt' in data) || data.deliveredAt is timestamp) &&
         data.earningAmount is number && data.earningAmount >= 0 &&
         data.codAmountToCollect is number && data.codAmountToCollect >= 0 &&
         (!('partnerLat' in data) || data.partnerLat is number) &&
@@ -416,15 +531,16 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['notificationId', 'userId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
-        data.keys().hasOnly(['notificationId', 'userId', 'title', 'message', 'type', 'relatedOrderId', 'relatedProductId', 'alertId', 'isDemo', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['notificationId', 'userId', 'title', 'message', 'type', 'relatedOrderId', 'relatedProductId', 'alertId', 'dedupeKey', 'isDemo', 'isRead', 'createdAt']) &&
         isValidId(data.notificationId) &&
         isValidId(data.userId) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
-        data.type in ['order', 'delivery', 'promo', 'system', 'low_stock'] &&
+        data.type in ['order', 'delivery', 'promo', 'system', 'low_stock', 'alert', 'security'] &&
         (!('relatedOrderId' in data) || (data.relatedOrderId is string && data.relatedOrderId.size() <= 128)) &&
         (!('relatedProductId' in data) || (data.relatedProductId is string && data.relatedProductId.size() <= 128)) &&
         (!('alertId' in data) || (data.alertId is string && data.alertId.size() <= 128)) &&
+        (!('dedupeKey' in data) || (data.dedupeKey is string && data.dedupeKey.size() <= 160)) &&
         (!('isDemo' in data) || data.isDemo is bool) &&
         data.isRead is bool &&
         data.createdAt is timestamp;
@@ -587,13 +703,69 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) &&
-        isDesignatedSuperAdminEmail() &&
-        request.auth.uid == userId &&
+        isSignedIn() &&
         isValidAdminRecord(incoming()) &&
-        incoming().uid == request.auth.uid &&
-        incoming().email == request.auth.token.email &&
-        incoming().createdAt == request.time;
-      allow update, delete: if false;
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        (
+          (
+            isDesignatedSuperAdminEmail() &&
+            request.auth.uid == userId &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == 'super_admin'
+          ) ||
+          isSuperAdmin() ||
+          (
+            request.auth.uid == userId &&
+            'email' in request.auth.token &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())) &&
+            get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.status == 'pending' &&
+            incoming().role == get(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower())).data.role
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isSuperAdmin() &&
+        isValidAdminRecord(incoming()) &&
+        existing().email.lower() != 'jeetendrakulkarni1@gmail.com' &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId) &&
+        isSuperAdmin() &&
+        existing().email.lower() != 'jeetendrakulkarni1@gmail.com' &&
+        existing().role != 'super_admin';
+    }
+
+    match /adminInvites/{inviteEmail} {
+      allow get: if isSignedIn() && (
+        isSuperAdmin() ||
+        ('email' in request.auth.token && inviteEmail == request.auth.token.email.lower())
+      );
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        inviteEmail == incoming().email.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if (
+        isSuperAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time
+      ) || (
+        isSignedIn() &&
+        'email' in request.auth.token &&
+        inviteEmail == request.auth.token.email.lower() &&
+        isValidAdminInvite(incoming()) &&
+        existing().status == 'pending' &&
+        incoming().status == 'accepted' &&
+        incoming().acceptedUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedUid', 'updatedAt']) &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if isSuperAdmin();
     }
 
     match /users/{userId} {
@@ -619,28 +791,66 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          (
+            isSuperAdmin() &&
+            existing().email.lower() != 'jeetendrakulkarni1@gmail.com'
+          ) ||
+          (
+            isAdmin() &&
+            existing().role in ['customer', 'merchant', 'delivery_partner'] &&
+            incoming().role == existing().role &&
+            existing().email.lower() != 'jeetendrakulkarni1@gmail.com'
+          ) ||
           (
             request.auth.uid == userId &&
-            incoming().role == existing().role &&
             incoming().status == existing().status &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoURL', 'defaultAddressId', 'updatedAt'])
+            (
+              (
+                incoming().role == existing().role &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoURL', 'defaultAddressId', 'updatedAt'])
+              ) ||
+              (
+                incoming().role == 'merchant' &&
+                'claimedMerchantId' in incoming() &&
+                isValidId(incoming().claimedMerchantId) &&
+                existsAfter(/databases/$(database)/documents/merchants/$(incoming().claimedMerchantId)) &&
+                getAfter(/databases/$(database)/documents/merchants/$(incoming().claimedMerchantId)).data.ownerId == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/merchants/$(incoming().claimedMerchantId)).data.approvalStatus == 'approved' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['role', 'claimedMerchantId', 'updatedAt'])
+              ) ||
+              (
+                incoming().role in ['admin', 'super_admin'] &&
+                existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+                getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == incoming().role &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+              )
+            )
           )
         );
-      allow delete: if isAdmin();
+      allow delete: if isSuperAdmin() && existing().email.lower() != 'jeetendrakulkarni1@gmail.com';
     }
 
     match /merchants/{merchantId} {
-      allow get: if isValidId(merchantId) && isSignedIn() && (isAdmin() || (resource != null && existing().ownerId == request.auth.uid));
-      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow get: if isValidId(merchantId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && (
+          existing().ownerId == request.auth.uid ||
+          ('email' in request.auth.token && existing().email.lower() == request.auth.token.email.lower())
+        ))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.ownerId == request.auth.uid ||
+        ('email' in request.auth.token && resource.data.email.lower() == request.auth.token.email.lower())
+      );
       allow create: if isValidId(merchantId) &&
         isSignedIn() &&
         isValidMerchant(incoming()) &&
         incoming().merchantId == merchantId &&
-        incoming().ownerId == request.auth.uid &&
         (
           isAdmin() ||
           (
+            incoming().ownerId == request.auth.uid &&
             incoming().approvalStatus == 'pending' &&
             !('allowedPaymentMethods' in incoming()) &&
             hasMerchantOnboardingSubscription(request.auth.uid)
@@ -652,31 +862,52 @@ service cloud.firestore {
         isSignedIn() &&
         isValidMerchant(incoming()) &&
         incoming().merchantId == existing().merchantId &&
-        incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
+            incoming().ownerId == existing().ownerId &&
             incoming().approvalStatus == existing().approvalStatus &&
             incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'ownerName', 'phone', 'gstNumber', 'updatedAt'])
+          ) ||
+          (
+            existing().ownerId.matches('^usr_adm_.*') &&
+            'email' in request.auth.token &&
+            existing().email.lower() == request.auth.token.email.lower() &&
+            incoming().ownerId == request.auth.uid &&
+            incoming().approvalStatus == existing().approvalStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'updatedAt'])
           )
         );
       allow delete: if isAdmin();
     }
 
     match /deliveryPartners/{partnerId} {
-      allow get: if isValidId(partnerId) && isSignedIn() && (isAdmin() || request.auth.uid == partnerId || (resource != null && existing().ownerId == request.auth.uid));
-      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow get: if isValidId(partnerId) && isSignedIn() && (
+        isAdmin() ||
+        request.auth.uid == partnerId ||
+        (resource != null && (
+          existing().ownerId == request.auth.uid ||
+          ('email' in request.auth.token && existing().email.lower() == request.auth.token.email.lower()) ||
+          (existing().approvalStatus == 'approved' && isVerifiedMerchantUser())
+        ))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.ownerId == request.auth.uid ||
+        ('email' in request.auth.token && resource.data.email.lower() == request.auth.token.email.lower()) ||
+        (resource.data.approvalStatus == 'approved' && isVerifiedMerchantUser())
+      );
       allow create: if isValidId(partnerId) &&
         isSignedIn() &&
         isValidDeliveryPartner(incoming()) &&
         incoming().partnerId == partnerId &&
-        incoming().ownerId == request.auth.uid &&
         (
           isAdmin() ||
           (
+            incoming().ownerId == request.auth.uid &&
             incoming().approvalStatus == 'pending' &&
             incoming().isOnline == false &&
             incoming().completedDeliveries == 0 &&
@@ -689,17 +920,27 @@ service cloud.firestore {
         isSignedIn() &&
         isValidDeliveryPartner(incoming()) &&
         incoming().partnerId == existing().partnerId &&
-        incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
+            incoming().ownerId == existing().ownerId &&
             incoming().approvalStatus == existing().approvalStatus &&
             incoming().completedDeliveries == existing().completedDeliveries &&
             incoming().totalEarnings == existing().totalEarnings &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'isOnline', 'currentLat', 'currentLng', 'activeAssignmentId', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'isOnline', 'availabilityStatus', 'currentLat', 'currentLng', 'lastLocationUpdatedAt', 'zoneName', 'serviceZones', 'activeAssignmentId', 'updatedAt'])
+          ) ||
+          (
+            existing().ownerId.matches('^usr_adm_.*') &&
+            'email' in request.auth.token &&
+            existing().email.lower() == request.auth.token.email.lower() &&
+            incoming().ownerId == request.auth.uid &&
+            incoming().approvalStatus == existing().approvalStatus &&
+            incoming().completedDeliveries == existing().completedDeliveries &&
+            incoming().totalEarnings == existing().totalEarnings &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'updatedAt'])
           )
         );
       allow delete: if isAdmin();
@@ -710,22 +951,28 @@ service cloud.firestore {
         isAdmin() ||
         (resource != null && (
           existing().approvalStatus == 'approved' ||
-          (isSignedIn() && existing().ownerId == request.auth.uid)
+          (isSignedIn() && (
+            existing().ownerId == request.auth.uid ||
+            (existing().ownerId.matches('^usr_adm_.*') &&
+              exists(/databases/$(database)/documents/merchants/$(existing().merchantId)) &&
+              get(/databases/$(database)/documents/merchants/$(existing().merchantId)).data.ownerId == request.auth.uid)
+          ))
         ))
       );
       allow list: if (isSignedIn() && isAdmin()) ||
         resource.data.approvalStatus == 'approved' ||
-        (isSignedIn() && resource.data.ownerId == request.auth.uid);
+        (isSignedIn() && resource.data.ownerId == request.auth.uid) ||
+        (isSignedIn() && resource.data.ownerId.matches('^usr_adm_.*'));
       allow create: if isValidId(shopId) &&
         isSignedIn() &&
         isValidShop(incoming()) &&
         incoming().shopId == shopId &&
-        incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
+            incoming().ownerId == request.auth.uid &&
             incoming().approvalStatus == 'pending' &&
             !('allowedPaymentMethods' in incoming()) &&
             exists(/databases/$(database)/documents/merchants/$(incoming().merchantId)) &&
@@ -737,15 +984,23 @@ service cloud.firestore {
         isValidShop(incoming()) &&
         incoming().shopId == existing().shopId &&
         incoming().merchantId == existing().merchantId &&
-        incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
+            incoming().ownerId == existing().ownerId &&
             incoming().approvalStatus == existing().approvalStatus &&
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'address', 'area', 'locality', 'city', 'state', 'pincode', 'serviceablePincodes', 'lat', 'lng', 'deliveryRadiusKm', 'deliveryMode', 'deliveryAvailable', 'selfDeliveryFee', 'isOpen', 'openTime', 'closeTime', 'prepTimeMins', 'imageUrl', 'updatedAt'])
+          ) ||
+          (
+            existing().ownerId.matches('^usr_adm_.*') &&
+            incoming().ownerId == request.auth.uid &&
+            incoming().approvalStatus == existing().approvalStatus &&
+            existsAfter(/databases/$(database)/documents/merchants/$(existing().merchantId)) &&
+            getAfter(/databases/$(database)/documents/merchants/$(existing().merchantId)).data.ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'updatedAt'])
           )
         );
       allow delete: if isAdmin();
@@ -909,7 +1164,8 @@ service cloud.firestore {
         (!('deliveryAvailable' in get(/databases/$(database)/documents/shops/$(incoming().shopId)).data) ||
           get(/databases/$(database)/documents/shops/$(incoming().shopId)).data.deliveryAvailable == true) &&
         isShopSubscriptionValid(get(/databases/$(database)/documents/shops/$(incoming().shopId)).data) &&
-        existsAfter(/databases/$(database)/documents/orderSecrets/$(orderId));
+        existsAfter(/databases/$(database)/documents/orderSecrets/$(orderId)) &&
+        existsAfter(/databases/$(database)/documents/orderStageSecrets/$(orderId));
       allow update: if isValidId(orderId) &&
         isSignedIn() &&
         isValidOrder(incoming()) &&
@@ -936,7 +1192,7 @@ service cloud.firestore {
             existing().paymentStatus == 'pending' &&
             existing().orderStatus in ['pending', 'accepted'] &&
             incoming().orderStatus == 'cancelled' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'cancelledAt', 'updatedAt'])
           ) ||
           (
             existing().customerId == request.auth.uid &&
@@ -956,10 +1212,24 @@ service cloud.firestore {
                 isShopSubscriptionValid(get(/databases/$(database)/documents/shops/$(existing().shopId)).data)
               ) ||
               (existing().orderStatus == 'pending' && incoming().orderStatus == 'rejected') ||
+              (existing().orderStatus == 'accepted' && incoming().orderStatus == 'accepted' && incoming().confirmVerified == true && (!exists(/databases/$(database)/documents/orderStageSecrets/$(orderId)) || getAfter(/databases/$(database)/documents/orderStageSecrets/$(orderId)).data.confirmUsed == true)) ||
               (existing().orderStatus == 'accepted' && incoming().orderStatus == 'preparing') ||
               (existing().orderStatus == 'preparing' && incoming().orderStatus == 'ready_for_pickup')
             ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'rejectionReason', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'rejectionReason', 'merchantConfirmedAt', 'preparingAt', 'readyAt', 'rejectedAt', 'confirmVerified', 'confirmVerifiedAt', 'updatedAt'])
+          ) ||
+          (
+            existing().merchantOwnerId == request.auth.uid &&
+            (!('deliveryMode' in existing()) || existing().deliveryMode == 'zingo_partner') &&
+            (
+              existing().orderStatus == 'ready_for_pickup' ||
+              (existing().orderStatus == 'assigned' && existing().pickupVerified != true)
+            ) &&
+            incoming().orderStatus == 'assigned' &&
+            incoming().assignmentStatus == 'pending_acceptance' &&
+            incoming().deliveryPartnerId is string && incoming().deliveryPartnerId.size() >= 1 &&
+            incoming().deliveryPartnerOwnerId is string && incoming().deliveryPartnerOwnerId.size() >= 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'assignmentStatus', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'activeAssignmentId', 'assignedAt', 'assignmentExpiresAt', 'updatedAt'])
           ) ||
           (
             existing().merchantOwnerId == request.auth.uid &&
@@ -973,14 +1243,14 @@ service cloud.firestore {
                 incoming().selfDeliveryStaffName.size() >= 2 &&
                 incoming().selfDeliveryStaffPhone is string &&
                 incoming().selfDeliveryStaffPhone.size() >= 6 &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'selfDeliveryStaffName', 'selfDeliveryStaffPhone', 'selfDeliveryDispatchedAt', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'assignmentStatus', 'assignedAt', 'selfDeliveryStaffName', 'selfDeliveryStaffPhone', 'selfDeliveryDispatchedAt', 'updatedAt'])
               ) ||
               (
                 (
                   (existing().orderStatus == 'assigned' && incoming().orderStatus in ['picked_up', 'out_for_delivery']) ||
                   (existing().orderStatus == 'picked_up' && incoming().orderStatus == 'out_for_delivery')
                 ) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'pickupVerified', 'pickupVerifiedAt', 'pickedUpAt', 'outForDeliveryAt', 'updatedAt'])
               ) ||
               (
                 existing().orderStatus in ['picked_up', 'out_for_delivery'] &&
@@ -988,7 +1258,12 @@ service cloud.firestore {
                 ((existing().paymentStatus == 'paid' && incoming().paymentStatus == 'paid') || (existing().paymentStatus == 'pending' && incoming().paymentStatus == 'collected')) &&
                 incoming().otpVerified == true &&
                 getAfter(/databases/$(database)/documents/orderSecrets/$(orderId)).data.used == true &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'otpVerified', 'updatedAt'])
+                'deliveryProof' in incoming() &&
+                incoming().deliveryProof is map &&
+                'storagePath' in incoming().deliveryProof &&
+                incoming().deliveryProof.storagePath is string &&
+                incoming().deliveryProof.storagePath.size() > 5 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'otpVerified', 'deliveryProof', 'deliveredAt', 'completedAt', 'updatedAt'])
               )
             )
           ) ||
@@ -998,7 +1273,7 @@ service cloud.firestore {
             existing().orderStatus == 'ready_for_pickup' &&
             incoming().orderStatus == 'assigned' &&
             incoming().deliveryPartnerOwnerId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'orderStatus', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'activeAssignmentId', 'orderStatus', 'assignmentStatus', 'assignedAt', 'partnerAcceptedAt', 'updatedAt'])
           ) ||
           (
             existing().deliveryPartnerOwnerId == request.auth.uid &&
@@ -1006,11 +1281,35 @@ service cloud.firestore {
             !(existing().orderStatus in ['delivered', 'rejected', 'cancelled']) &&
             (
               (
-                (
-                  (existing().orderStatus == 'assigned' && incoming().orderStatus == 'picked_up') ||
-                  (existing().orderStatus == 'picked_up' && incoming().orderStatus == 'out_for_delivery')
-                ) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'updatedAt'])
+                existing().orderStatus == 'assigned' &&
+                incoming().orderStatus == 'assigned' &&
+                existing().assignmentStatus == 'pending_acceptance' &&
+                incoming().assignmentStatus == 'accepted' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['assignmentStatus', 'partnerAcceptedAt', 'updatedAt'])
+              ) ||
+              (
+                existing().orderStatus == 'assigned' &&
+                existing().pickupVerified != true &&
+                incoming().orderStatus == 'ready_for_pickup' &&
+                incoming().assignmentStatus in ['rejected', 'timed_out'] &&
+                incoming().deliveryPartnerId == '' &&
+                incoming().deliveryPartnerOwnerId == '' &&
+                incoming().deliveryPartnerName == '' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'assignmentStatus', 'deliveryPartnerId', 'deliveryPartnerOwnerId', 'deliveryPartnerName', 'activeAssignmentId', 'updatedAt'])
+              ) ||
+              (
+                existing().orderStatus == 'assigned' &&
+                (!('assignmentStatus' in existing()) || existing().assignmentStatus == 'accepted') &&
+                incoming().orderStatus == 'picked_up' &&
+                incoming().pickupVerified == true &&
+                (!exists(/databases/$(database)/documents/orderStageSecrets/$(orderId)) ||
+                  getAfter(/databases/$(database)/documents/orderStageSecrets/$(orderId)).data.pickupUsed == true) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'pickupVerified', 'pickupVerifiedAt', 'pickedUpAt', 'updatedAt'])
+              ) ||
+              (
+                existing().orderStatus == 'picked_up' &&
+                incoming().orderStatus == 'out_for_delivery' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'outForDeliveryAt', 'updatedAt'])
               ) ||
               (
                 existing().orderStatus in ['picked_up', 'out_for_delivery'] &&
@@ -1018,7 +1317,12 @@ service cloud.firestore {
                 ((existing().paymentStatus == 'paid' && incoming().paymentStatus == 'paid') || (existing().paymentStatus == 'pending' && incoming().paymentStatus == 'collected')) &&
                 incoming().otpVerified == true &&
                 getAfter(/databases/$(database)/documents/orderSecrets/$(orderId)).data.used == true &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'otpVerified', 'updatedAt'])
+                'deliveryProof' in incoming() &&
+                incoming().deliveryProof is map &&
+                'storagePath' in incoming().deliveryProof &&
+                incoming().deliveryProof.storagePath is string &&
+                incoming().deliveryProof.storagePath.size() > 5 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'paymentStatus', 'otpVerified', 'deliveryProof', 'deliveredAt', 'completedAt', 'updatedAt'])
               )
             )
           )
@@ -1042,27 +1346,129 @@ service cloud.firestore {
         isValidOrderSecret(incoming()) &&
         incoming().orderId == existing().orderId &&
         incoming().customerId == existing().customerId &&
-        incoming().otpCode == existing().otpCode &&
-        incoming().otpHash == existing().otpHash &&
-        incoming().otpSalt == existing().otpSalt &&
-        incoming().expiresAt == existing().expiresAt &&
         incoming().createdAt == existing().createdAt &&
         existing().used == false &&
-        incoming().used == true &&
-        request.time < existing().expiresAt &&
-        'submittedOtp' in incoming() &&
-        hashing.sha256((incoming().submittedOtp + ':' + existing().otpSalt).toUtf8()).toHexString().lower() == existing().otpHash &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['used', 'submittedOtp']) &&
+        (
+          (
+            incoming().otpCode == existing().otpCode &&
+            incoming().otpHash == existing().otpHash &&
+            incoming().otpSalt == existing().otpSalt &&
+            incoming().expiresAt == existing().expiresAt &&
+            incoming().used == true &&
+            (!('attempts' in existing()) || !('maxAttempts' in existing()) || existing().attempts < existing().maxAttempts) &&
+            request.time < existing().expiresAt &&
+            'submittedOtp' in incoming() &&
+            hashing.sha256((incoming().submittedOtp + ':' + existing().otpSalt).toUtf8()).toHexString().lower() == existing().otpHash &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['used', 'submittedOtp']) &&
+            (
+              isAdmin() ||
+              (
+                (!('deliveryMode' in get(/databases/$(database)/documents/orders/$(orderId)).data) ||
+                  get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryMode == 'zingo_partner') &&
+                get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerOwnerId == request.auth.uid
+              ) ||
+              (
+                get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryMode == 'store_self_delivery' &&
+                get(/databases/$(database)/documents/orders/$(orderId)).data.merchantOwnerId == request.auth.uid
+              )
+            )
+          ) ||
+          (
+            incoming().otpCode == existing().otpCode &&
+            incoming().otpHash == existing().otpHash &&
+            incoming().otpSalt == existing().otpSalt &&
+            incoming().expiresAt == existing().expiresAt &&
+            incoming().used == false &&
+            'attempts' in incoming() &&
+            incoming().attempts == (('attempts' in existing() ? existing().attempts : 0) + 1) &&
+            incoming().attempts <= ('maxAttempts' in existing() ? existing().maxAttempts : 5) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['attempts', 'lastFailedAt', 'lockedUntil']) &&
+            (
+              isAdmin() ||
+              get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerOwnerId == request.auth.uid ||
+              get(/databases/$(database)/documents/orders/$(orderId)).data.merchantOwnerId == request.auth.uid
+            )
+          ) ||
+          (
+            (isAdmin() || existing().customerId == request.auth.uid) &&
+            incoming().used == false &&
+            incoming().attempts == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['otpCode', 'otpHash', 'otpSalt', 'expiresAt', 'attempts', 'resentAt', 'lockedUntil'])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /orderStageSecrets/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (isAdmin() || (resource != null && existing().merchantOwnerId == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId) &&
+        isSignedIn() &&
+        isValidOrderStageSecret(incoming()) &&
+        incoming().orderId == orderId &&
+        incoming().pickupUsed == false &&
+        incoming().pickupAttempts == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
-            (!('deliveryMode' in get(/databases/$(database)/documents/orders/$(orderId)).data) ||
-              get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryMode == 'zingo_partner') &&
+            incoming().customerId == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/orders/$(orderId))
+          )
+        );
+      allow update: if isValidId(orderId) &&
+        isSignedIn() &&
+        isValidOrderStageSecret(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().merchantOwnerId == existing().merchantOwnerId &&
+        incoming().customerId == existing().customerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            !existing().pickupUsed &&
+            incoming().pickupPin == existing().pickupPin &&
+            incoming().pickupPinHash == existing().pickupPinHash &&
+            incoming().pickupSalt == existing().pickupSalt &&
+            incoming().pickupExpiresAt == existing().pickupExpiresAt &&
+            incoming().pickupUsed == true &&
+            existing().pickupAttempts < existing().maxAttempts &&
+            request.time < existing().pickupExpiresAt &&
+            'submittedPickupPin' in incoming() &&
+            hashing.sha256((incoming().submittedPickupPin + ':' + existing().pickupSalt).toUtf8()).toHexString().lower() == existing().pickupPinHash &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pickupUsed', 'submittedPickupPin', 'updatedAt']) &&
             get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerOwnerId == request.auth.uid
           ) ||
           (
-            get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryMode == 'store_self_delivery' &&
-            get(/databases/$(database)/documents/orders/$(orderId)).data.merchantOwnerId == request.auth.uid
+            !existing().pickupUsed &&
+            incoming().pickupPin == existing().pickupPin &&
+            incoming().pickupPinHash == existing().pickupPinHash &&
+            incoming().pickupSalt == existing().pickupSalt &&
+            incoming().pickupExpiresAt == existing().pickupExpiresAt &&
+            incoming().pickupUsed == false &&
+            incoming().pickupAttempts == existing().pickupAttempts + 1 &&
+            incoming().pickupAttempts <= existing().maxAttempts &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pickupAttempts', 'pickupLastFailedAt', 'updatedAt']) &&
+            get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerOwnerId == request.auth.uid
+          ) ||
+          (
+            existing().merchantOwnerId == request.auth.uid &&
+            !existing().pickupUsed &&
+            incoming().pickupUsed == false &&
+            incoming().pickupAttempts == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pickupPin', 'pickupPinHash', 'pickupSalt', 'pickupExpiresAt', 'pickupAttempts', 'updatedAt'])
+          ) ||
+          (
+            existing().merchantOwnerId == request.auth.uid &&
+            (!('confirmUsed' in existing()) || existing().confirmUsed == false) &&
+            incoming().confirmUsed == true &&
+            'confirmSalt' in existing() &&
+            'confirmPinHash' in existing() &&
+            'submittedConfirmPin' in incoming() &&
+            hashing.sha256((incoming().submittedConfirmPin + ':' + existing().confirmSalt).toUtf8()).toHexString().lower() == existing().confirmPinHash &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['confirmUsed', 'submittedConfirmPin', 'updatedAt'])
           )
         );
       allow delete: if isAdmin();
@@ -1073,7 +1479,9 @@ service cloud.firestore {
         isAdmin() ||
         (resource != null && (
           existing().deliveryPartnerOwnerId == request.auth.uid ||
-          existing().customerId == request.auth.uid
+          existing().customerId == request.auth.uid ||
+          (exists(/databases/$(database)/documents/merchants/$(existing().merchantId)) &&
+            get(/databases/$(database)/documents/merchants/$(existing().merchantId)).data.ownerId == request.auth.uid)
         ))
       );
       allow list: if isSignedIn() && (
@@ -1093,6 +1501,11 @@ service cloud.firestore {
             isApprovedPartner() &&
             incoming().deliveryPartnerOwnerId == request.auth.uid &&
             incoming().status == 'accepted'
+          ) ||
+          (
+            exists(/databases/$(database)/documents/merchants/$(incoming().merchantId)) &&
+            get(/databases/$(database)/documents/merchants/$(incoming().merchantId)).data.ownerId == request.auth.uid &&
+            incoming().status == 'assigned'
           )
         );
       allow update: if isValidId(assignmentId) &&
@@ -1110,11 +1523,18 @@ service cloud.firestore {
             !(existing().status in ['delivered', 'reassigned', 'cancelled']) &&
             incoming().earningAmount == existing().earningAmount &&
             incoming().codAmountToCollect == existing().codAmountToCollect &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'partnerLat', 'partnerLng', 'updatedAt']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'declinedAt', 'declineReason', 'pickedUpAt', 'deliveredAt', 'partnerLat', 'partnerLng', 'updatedAt']) &&
             (
               incoming().status != 'delivered' ||
               getAfter(/databases/$(database)/documents/orderSecrets/$(existing().orderId)).data.used == true
             )
+          ) ||
+          (
+            exists(/databases/$(database)/documents/merchants/$(existing().merchantId)) &&
+            get(/databases/$(database)/documents/merchants/$(existing().merchantId)).data.ownerId == request.auth.uid &&
+            existing().status in ['assigned', 'accepted'] &&
+            incoming().status in ['reassigned', 'cancelled'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
       allow delete: if isAdmin();

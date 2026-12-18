@@ -17,11 +17,16 @@ import {
 } from 'lucide-react';
 import {
   Timestamp,
+  collection,
   deleteDoc,
   doc,
+  getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
@@ -307,10 +312,24 @@ export const AdminMerchantsPage: React.FC<{
     }
     setCSaving(true);
     try {
+      const cleanEmail = cEmail.trim().toLowerCase();
       const merchantId = createId('mrc');
       const shopId = createId('shp');
       const subId = `sub_adm_${merchantId}`;
-      const ownerUid = cOwnerUid.trim() || `usr_adm_${merchantId}`;
+
+      let ownerUid = cOwnerUid.trim();
+      let matchedUserUid = ownerUid;
+      if (!ownerUid) {
+        const userSnap = await getDocs(
+          query(collection(db, 'users'), where('email', '==', cleanEmail), limit(1))
+        );
+        if (!userSnap.empty) {
+          ownerUid = userSnap.docs[0].id;
+          matchedUserUid = ownerUid;
+        } else {
+          ownerUid = `usr_adm_${merchantId}`;
+        }
+      }
       const nowMs = Date.now();
       const trialStart = Timestamp.fromMillis(nowMs);
       const trialEnd = Timestamp.fromMillis(nowMs + trialDays * 24 * 60 * 60 * 1000);
@@ -387,9 +406,10 @@ export const AdminMerchantsPage: React.FC<{
         updatedAt: serverTimestamp(),
       });
 
-      if (cOwnerUid.trim()) {
-        batch.update(doc(db, 'users', cOwnerUid.trim()), {
+      if (matchedUserUid) {
+        batch.update(doc(db, 'users', matchedUserUid), {
           role: 'merchant',
+          claimedMerchantId: merchantId,
           updatedAt: serverTimestamp(),
         });
       }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -76,9 +76,14 @@ export const MerchantOnboardingOrApproval: React.FC<{
 }> = ({ merchant, shop, subscriptions = [], platformSettings }) => {
   const { user, profile, isAdmin, refreshProfiles } = useAuth();
   const { showToast } = useToast();
+  const location = useLocation();
   const [submitting, setSubmitting] = useState(false);
   const [txRef, setTxRef] = useState('');
   const [payingSubscription, setPayingSubscription] = useState(false);
+
+  if (merchant?.approvalStatus === 'approved' && location.pathname.startsWith('/merchant/register')) {
+    return <Navigate to="/store" replace />;
+  }
 
   const form = useForm<MerchantRegisterValues>({
     resolver: zodResolver(merchantRegisterSchema),
@@ -252,6 +257,12 @@ export const MerchantOnboardingOrApproval: React.FC<{
         <p className="mt-4 text-xs text-neutral-500">
           An administrator must approve your merchant account before your storefront appears to ZINGO customers.
         </p>
+        <Link
+          to="/customer"
+          className="mt-5 inline-block rounded-xl border border-black/12 px-4 py-2 text-xs font-semibold text-[#172019]"
+        >
+          Go to Customer Store
+        </Link>
       </div>
     );
   }

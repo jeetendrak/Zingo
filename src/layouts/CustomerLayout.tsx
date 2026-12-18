@@ -19,9 +19,11 @@ import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { SeparateOrderModal } from '../components/customer/SeparateOrderModal';
 
 export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, profile, merchantProfile, isAdmin } = useAuth();
+  const { user, profile, merchantProfile, partnerProfile, isAdmin } = useAuth();
   const canAccessMerchantPortal =
     Boolean(merchantProfile) || profile?.role === 'merchant' || isAdmin;
+  const canAccessDeliveryPortal =
+    Boolean(partnerProfile) || profile?.role === 'delivery_partner' || isAdmin;
   const {
     merchantGroups,
     totalItems,
@@ -152,9 +154,11 @@ export const CustomerLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             <Link to="/customer/shops" className="hover:text-[#172019]">Nearby Stores</Link>
             <Link to="/customer/orders" className="hover:text-[#172019]">Orders</Link>
             {canAccessMerchantPortal && (
-              <Link to="/merchant" className="hover:text-[#172019]">Merchant Portal</Link>
+              <Link to="/store" className="hover:text-[#172019]">Merchant Portal</Link>
             )}
-            <Link to="/delivery" className="hover:text-[#172019]">Delivery Partner</Link>
+            {canAccessDeliveryPortal && (
+              <Link to="/delivery" className="hover:text-[#172019]">Delivery Partner</Link>
+            )}
             {isAdmin && (
               <Link to="/admin" className="hover:text-[#172019]">Admin</Link>
             )}

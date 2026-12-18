@@ -22,6 +22,7 @@ interface DeliveryLayoutProps {
   children: React.ReactNode;
   partner: DeliveryPartnerProfile | null;
   readyCount: number;
+  assignedCount?: number;
   activeOrder: Order | null;
 }
 
@@ -29,12 +30,14 @@ export const DeliveryLayout: React.FC<DeliveryLayoutProps> = ({
   children,
   partner,
   readyCount,
+  assignedCount = 0,
   activeOrder,
 }) => {
-  const { logout } = useAuth();
+  const { isAdmin, availablePortals, logout } = useAuth();
   const { showToast } = useToast();
   const location = useLocation();
   const [toggling, setToggling] = useState(false);
+  const showSwitchPortal = availablePortals.length > 1 || isAdmin;
 
   const toggleOnline = async () => {
     if (!partner || partner.approvalStatus !== 'approved') return;
@@ -54,10 +57,10 @@ export const DeliveryLayout: React.FC<DeliveryLayoutProps> = ({
   };
 
   const navItems = [
-    { label: 'Home', to: '/delivery', icon: LayoutDashboard, exact: true },
-    { label: 'Requests', to: '/delivery/requests', icon: BellRing, badge: readyCount },
+    { label: 'Available', to: '/delivery', icon: LayoutDashboard, exact: true, badge: readyCount },
+    { label: 'Assigned', to: '/delivery/requests', icon: BellRing, badge: assignedCount },
     { label: 'Active', to: '/delivery/active', icon: Navigation, highlight: Boolean(activeOrder) },
-    { label: 'Earnings', to: '/delivery/earnings', icon: IndianRupee },
+    { label: 'Completed', to: '/delivery/earnings', icon: IndianRupee },
     { label: 'Profile', to: '/delivery/profile', icon: User },
   ];
 
@@ -67,7 +70,7 @@ export const DeliveryLayout: React.FC<DeliveryLayoutProps> = ({
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-black/8 lg:bg-white lg:p-5">
         <div className="space-y-6">
           <div>
-            <Link to="/" aria-label="ZINGO Portal Switcher">
+            <Link to={showSwitchPortal ? '/select-role' : '/delivery'} aria-label="ZINGO Home">
               <BrandMark size="sm" />
             </Link>
             <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#16A34A]">
@@ -168,12 +171,14 @@ export const DeliveryLayout: React.FC<DeliveryLayoutProps> = ({
               </button>
             )}
             <NotificationBellButton />
-            <Link
-              to="/"
-              className="rounded-xl border border-black/10 px-3 py-2 text-xs font-semibold text-[#172019]"
-            >
-              Switch App
-            </Link>
+            {showSwitchPortal && (
+              <Link
+                to="/select-role"
+                className="rounded-xl border border-black/10 px-3 py-2 text-xs font-semibold text-[#172019]"
+              >
+                Switch Role
+              </Link>
+            )}
           </div>
         </header>
 

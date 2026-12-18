@@ -1,4 +1,15 @@
-export type UserRole = 'customer' | 'merchant' | 'delivery_partner' | 'super_admin';
+export type UserRole = 'customer' | 'merchant' | 'delivery_partner' | 'admin' | 'super_admin';
+
+export type AdminRole = 'super_admin' | 'admin';
+
+export type AdminPermission =
+  | 'user_management'
+  | 'role_management'
+  | 'order_monitoring'
+  | 'merchant_management'
+  | 'delivery_management'
+  | 'security_control'
+  | 'audit_logs';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 
@@ -24,6 +35,13 @@ export type SettlementStatus =
 
 export type AddressVerificationStatus = 'verified' | 'verified_locality' | 'pending_verification';
 
+export type OrderAssignmentStatus =
+  | 'unassigned'
+  | 'pending_acceptance'
+  | 'accepted'
+  | 'rejected'
+  | 'timed_out';
+
 export type OrderStatus =
   | 'pending'
   | 'accepted'
@@ -48,9 +66,37 @@ export interface UserProfile {
   phone?: string;
   photoURL?: string;
   role: UserRole;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'deactivated';
+  isArchived?: boolean;
+  archivedAt?: unknown;
+  suspendedReason?: string;
   defaultAddressId?: string;
   isDemo?: boolean;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface AdminRecord {
+  uid: string;
+  email: string;
+  displayName?: string;
+  role: AdminRole;
+  permissions?: AdminPermission[];
+  status?: 'active' | 'suspended';
+  createdBy?: string;
+  createdAt: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminInvite {
+  inviteId: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  permissions: AdminPermission[];
+  status: 'pending' | 'accepted' | 'revoked';
+  invitedBy: string;
+  acceptedUid?: string;
   createdAt: unknown;
   updatedAt: unknown;
 }
@@ -72,6 +118,8 @@ export interface MerchantProfile {
   currentPlan?: string;
   latestSubscriptionId?: string;
   allowedPaymentMethods?: PaymentMethod[];
+  isArchived?: boolean;
+  archivedAt?: unknown;
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -89,14 +137,20 @@ export interface DeliveryPartnerProfile {
   approvalStatus: ApprovalStatus;
   rejectionReason?: string;
   isOnline: boolean;
+  availabilityStatus?: 'available' | 'busy' | 'offline' | 'suspended';
   currentLat?: number;
   currentLng?: number;
+  lastLocationUpdatedAt?: unknown;
   zoneName?: string;
+  serviceZones?: string[];
   city?: string;
   isSimulatedLocation?: boolean;
   activeAssignmentId?: string;
+  maxActiveAssignments?: number;
   completedDeliveries: number;
   totalEarnings: number;
+  isArchived?: boolean;
+  archivedAt?: unknown;
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -134,6 +188,8 @@ export interface Shop {
   trialEndAt?: unknown;
   subscriptionStatus?: SubscriptionStatus;
   allowedPaymentMethods?: PaymentMethod[];
+  isArchived?: boolean;
+  archivedAt?: unknown;
   isDemo?: boolean;
   createdAt: unknown;
   updatedAt: unknown;
@@ -295,6 +351,16 @@ export interface OrderAddressSnapshot {
   lng: number;
 }
 
+export interface DeliveryProof {
+  storagePath: string;
+  downloadUrl: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: unknown;
+  uploadedBy: string;
+}
+
 export interface Order {
   orderId: string;
   idempotencyKey: string;
@@ -315,6 +381,29 @@ export interface Order {
   deliveryPartnerId?: string;
   deliveryPartnerOwnerId?: string;
   deliveryPartnerName?: string;
+  activeAssignmentId?: string;
+  assignmentStatus?: OrderAssignmentStatus;
+  assignedAt?: unknown;
+  assignmentExpiresAt?: unknown;
+  partnerAcceptedAt?: unknown;
+  merchantConfirmedAt?: unknown;
+  preparingAt?: unknown;
+  readyAt?: unknown;
+  pickedUpAt?: unknown;
+  outForDeliveryAt?: unknown;
+  deliveredAt?: unknown;
+  completedAt?: unknown;
+  cancelledAt?: unknown;
+  rejectedAt?: unknown;
+  pickupVerified?: boolean;
+  pickupVerifiedAt?: unknown;
+  confirmVerified?: boolean;
+  confirmVerifiedAt?: unknown;
+  deliveryProof?: DeliveryProof;
+  lastOtpFailureAt?: unknown;
+  overrideNote?: string;
+  overriddenBy?: string;
+  overriddenAt?: unknown;
   items: OrderItemSnapshot[];
   itemSubtotal: number;
   discount: number;
@@ -352,8 +441,36 @@ export interface OrderSecret {
   otpSalt: string;
   used: boolean;
   submittedOtp?: string;
+  attempts?: number;
+  maxAttempts?: number;
+  lastFailedAt?: unknown;
+  lockedUntil?: unknown;
+  resentAt?: unknown;
   expiresAt: unknown;
   createdAt: unknown;
+}
+
+export interface OrderStageSecret {
+  orderId: string;
+  merchantOwnerId: string;
+  customerId: string;
+  pickupPin: string;
+  pickupPinHash: string;
+  pickupSalt: string;
+  pickupUsed: boolean;
+  submittedPickupPin?: string;
+  pickupAttempts: number;
+  maxAttempts: number;
+  pickupExpiresAt: unknown;
+  pickupLastFailedAt?: unknown;
+  confirmPin?: string;
+  confirmPinHash?: string;
+  confirmSalt?: string;
+  confirmUsed?: boolean;
+  submittedConfirmPin?: string;
+  confirmAttempts?: number;
+  createdAt: unknown;
+  updatedAt: unknown;
 }
 
 export interface Coupon {
@@ -381,6 +498,12 @@ export interface DeliveryAssignment {
   deliveryPartnerOwnerId: string;
   deliveryPartnerName?: string;
   status: 'assigned' | 'accepted' | 'picked_up' | 'out_for_delivery' | 'delivered' | 'reassigned' | 'cancelled';
+  assignedBy?: 'merchant_manual' | 'partner_claim' | 'admin';
+  acceptedAt?: unknown;
+  declinedAt?: unknown;
+  declineReason?: string;
+  pickedUpAt?: unknown;
+  deliveredAt?: unknown;
   earningAmount: number;
   codAmountToCollect: number;
   partnerLat?: number;
@@ -397,10 +520,11 @@ export interface NotificationItem {
   userId: string;
   title: string;
   message: string;
-  type: 'order' | 'delivery' | 'promo' | 'system' | 'low_stock';
+  type: 'order' | 'delivery' | 'promo' | 'system' | 'low_stock' | 'alert' | 'security';
   relatedOrderId?: string;
   relatedProductId?: string;
   alertId?: string;
+  dedupeKey?: string;
   isDemo?: boolean;
   isRead: boolean;
   createdAt: unknown;
